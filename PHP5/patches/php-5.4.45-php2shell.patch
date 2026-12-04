@@ -1,0 +1,403 @@
+diff --git a/ext/date/php_date.c b/ext/date/php_date.c
+index dcd1b74fe4b85b23358f4f763f46c5eee1510fd4..120facb114d458a12445abadfcf3999b6651ae80 100644
+--- a/ext/date/php_date.c
++++ b/ext/date/php_date.c
+@@ -597,6 +597,8 @@ void date_interval_write_property(zval *object, zval *member, zval *value, const
+ static zval *date_period_read_property(zval *object, zval *member, int type, const zend_literal *key TSRMLS_DC);
+ static void date_period_write_property(zval *object, zval *member, zval *value, const zend_literal *key TSRMLS_DC);
+ 
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(date);
++
+ /* {{{ Module struct */
+ zend_module_entry date_module_entry = {
+ 	STANDARD_MODULE_HEADER_EX,
+@@ -613,7 +615,7 @@ zend_module_entry date_module_entry = {
+ 	PHP_MODULE_GLOBALS(date),   /* globals descriptor */
+ 	PHP_GINIT(date),            /* globals ctor */
+ 	NULL,                       /* globals dtor */
+-	NULL,                       /* post deactivate */
++	ZEND_MODULE_POST_ZEND_DEACTIVATE_N(date), /* post deactivate */
+ 	STANDARD_MODULE_PROPERTIES_EX
+ };
+ /* }}} */
+@@ -626,6 +628,7 @@ static PHP_GINIT_FUNCTION(date)
+ 	date_globals->timezone = NULL;
+ 	date_globals->tzcache = NULL;
+ 	date_globals->timezone_valid = 0;
++	date_globals->last_errors = NULL;
+ }
+ /* }}} */
+ 
+@@ -651,8 +654,7 @@ PHP_RINIT_FUNCTION(date)
+ }
+ /* }}} */
+ 
+-/* {{{ PHP_RSHUTDOWN_FUNCTION */
+-PHP_RSHUTDOWN_FUNCTION(date)
++static void php_date_free_request_globals(TSRMLS_D) /* {{{ */
+ {
+ 	if (DATEG(timezone)) {
+ 		efree(DATEG(timezone));
+@@ -667,6 +669,28 @@ PHP_RSHUTDOWN_FUNCTION(date)
+ 		timelib_error_container_dtor(DATEG(last_errors));
+ 		DATEG(last_errors) = NULL;
+ 	}
++}
++/* }}} */
++
++/* {{{ PHP_RSHUTDOWN_FUNCTION */
++PHP_RSHUTDOWN_FUNCTION(date)
++{
++	php_date_free_request_globals(TSRMLS_C);
++
++	return SUCCESS;
++}
++/* }}} */
++
++/* {{{ post deactivate
++ * The session upload progress callback may unserialize DateTime objects,
++ * filling the timezone cache, before RINIT. RSHUTDOWN is skipped when the
++ * request is abandoned before the modules were activated, so release the
++ * cache here, while the request heap that holds it is still valid. */
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(date)
++{
++	TSRMLS_FETCH();
++
++	php_date_free_request_globals(TSRMLS_C);
+ 
+ 	return SUCCESS;
+ }
+diff --git a/ext/session/php_session.h b/ext/session/php_session.h
+index a9f11f631094977141889a2929229ccf4ea1b843..526eed2f9cf8d10d2bbefdde758f863f2853c058 100644
+--- a/ext/session/php_session.h
++++ b/ext/session/php_session.h
+@@ -109,10 +109,10 @@ typedef struct _php_session_rfc1867_progress {
+ 	size_t    content_length;
+ 
+ 	zval      *data;                 /* the array exported to session data */
+-	zval      *post_bytes_processed; /* data["bytes_processed"] */
++	long      post_bytes_processed;  /* copied to data["bytes_processed"] */
+ 	zval      *files;                /* data["files"] array */
+ 	zval      *current_file;         /* array of currently uploading file */
+-	zval      *current_file_bytes_processed;
++	long      current_file_bytes_processed; /* copied to current_file["bytes_processed"] */
+ } php_session_rfc1867_progress;
+ 
+ typedef struct _php_ps_globals {
+diff --git a/ext/session/session.c b/ext/session/session.c
+index 0e53c621338a34604b93444a315c731ae1d17252..311e5b383cb1e6f6fab7b9c34755e1861687710e 100644
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -63,6 +63,7 @@ PHPAPI ZEND_DECLARE_MODULE_GLOBALS(ps)
+ 
+ static int php_session_rfc1867_callback(unsigned int event, void *event_data, void **extra TSRMLS_DC);
+ static int (*php_session_rfc1867_orig_callback)(unsigned int event, void *event_data, void **extra TSRMLS_DC);
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(session);
+ 
+ /* SessionHandler class */
+ zend_class_entry *php_session_class_entry;
+@@ -2236,6 +2237,37 @@ static PHP_RSHUTDOWN_FUNCTION(session) /* {{{ */
+ }
+ /* }}} */
+ 
++/* {{{ post deactivate
++ * The upload progress callback uses the session globals while POST data is
++ * processed, before RINIT. RSHUTDOWN is skipped when a request is abandoned
++ * before the modules were activated, so the next request's callback would
++ * find pointers into the released request heap. Forget them at the end of
++ * every request; the executor is already shut down, so nothing is destroyed
++ * here and the request heap that holds them is released right after this. */
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(session)
++{
++	int i;
++	TSRMLS_FETCH();
++
++	/* RINIT may bail out after auto_start opened the files handler. In that
++	 * case RSHUTDOWN did not release its lock, but the worker can be reused. */
++	if (!PG(modules_activated) && PS(mod) == ps_files_ptr && PS(mod_data)) {
++		zend_try {
++			PS(mod)->s_close(&PS(mod_data) TSRMLS_CC);
++		} zend_end_try();
++	}
++
++	php_rinit_session_globals(TSRMLS_C);
++	PS(mod_user_implemented) = 0;
++	for (i = 0; i < 6; i++) {
++		PS(mod_user_names).names[i] = NULL;
++	}
++	PS(rfc1867_progress) = NULL;
++
++	return SUCCESS;
++}
++/* }}} */
++
+ static PHP_GINIT_FUNCTION(ps) /* {{{ */
+ {
+ 	int i;
+@@ -2424,10 +2456,40 @@ static zend_bool php_check_cancel_upload(php_session_rfc1867_progress *progress
+ 	return Z_TYPE_PP(cancel_upload) == IS_BOOL && Z_LVAL_PP(cancel_upload);
+ } /* }}} */
+ 
++/* Called when a bailout interrupts the callback's session access: release
++ * the save handler (and its lock) and forget the session state, which lives
++ * in the request heap, before the bailout continues. */
++static void php_session_rfc1867_abandon(TSRMLS_D) /* {{{ */
++{
++	PS(session_status) = php_session_none;
++	if (PS(mod) && (PS(mod_data) || PS(mod_user_implemented))) {
++		zend_try {
++			PS(mod)->s_close(&PS(mod_data) TSRMLS_CC);
++		} zend_end_try();
++	}
++	php_rinit_session_globals(TSRMLS_C);
++} /* }}} */
++
++/* The counters are owned by the progress structure, not by zvals inside
++ * progress->data: a zval pointer cached across the session read and write
++ * below may outlive the array that holds it. Copy the current values into
++ * the exported arrays instead. */
++static void php_session_rfc1867_store_counters(php_session_rfc1867_progress *progress) /* {{{ */
++{
++	if (progress->data) {
++		add_assoc_long_ex(progress->data, "bytes_processed", sizeof("bytes_processed"), progress->post_bytes_processed);
++	}
++	if (progress->current_file) {
++		add_assoc_long_ex(progress->current_file, "bytes_processed", sizeof("bytes_processed"), progress->current_file_bytes_processed);
++	}
++} /* }}} */
++
+ static void php_session_rfc1867_update(php_session_rfc1867_progress *progress, int force_update TSRMLS_DC) /* {{{ */
+ {
++	php_session_rfc1867_store_counters(progress);
++
+ 	if (!force_update) {
+-		if (Z_LVAL_P(progress->post_bytes_processed) < progress->next_update) {
++		if (progress->post_bytes_processed < progress->next_update) {
+ 			return;
+ 		}
+ #ifdef HAVE_GETTIMEOFDAY
+@@ -2442,26 +2504,40 @@ static void php_session_rfc1867_update(php_session_rfc1867_progress *progress, i
+ 			progress->next_update_time = dtv + PS(rfc1867_min_freq);
+ 		}
+ #endif
+-		progress->next_update = Z_LVAL_P(progress->post_bytes_processed) + progress->update_step;
++		progress->next_update = progress->post_bytes_processed + progress->update_step;
+ 	}
+ 
+-	php_session_initialize(TSRMLS_C);
+-	PS(session_status) = php_session_active;
+-	IF_SESSION_VARS() {
+-		progress->cancel_upload |= php_check_cancel_upload(progress TSRMLS_CC);
+-		ZEND_SET_SYMBOL_WITH_LENGTH(Z_ARRVAL_P(PS(http_session_vars)), progress->key.c, progress->key.len+1, progress->data, 2, 0);
+-	}
+-	php_session_flush(TSRMLS_C);
++	zend_try {
++		php_session_initialize(TSRMLS_C);
++		PS(session_status) = php_session_active;
++		IF_SESSION_VARS() {
++			progress->cancel_upload |= php_check_cancel_upload(progress TSRMLS_CC);
++			/* Replace the stored entry instead of assigning through it: if it
++			 * is a reference, ZEND_SET_SYMBOL would free progress->data. */
++			Z_SET_ISREF_TO_P(progress->data, 0);
++			Z_SET_REFCOUNT_P(progress->data, 2);
++			zend_hash_update(Z_ARRVAL_P(PS(http_session_vars)), progress->key.c, progress->key.len+1, &progress->data, sizeof(zval *), NULL);
++		}
++		php_session_flush(TSRMLS_C);
++	} zend_catch {
++		php_session_rfc1867_abandon(TSRMLS_C);
++		zend_bailout();
++	} zend_end_try();
+ } /* }}} */
+ 
+ static void php_session_rfc1867_cleanup(php_session_rfc1867_progress *progress TSRMLS_DC) /* {{{ */
+ {
+-	php_session_initialize(TSRMLS_C);
+-	PS(session_status) = php_session_active;
+-	IF_SESSION_VARS() {
+-		zend_hash_del(Z_ARRVAL_P(PS(http_session_vars)), progress->key.c, progress->key.len+1);
+-	}
+-	php_session_flush(TSRMLS_C);
++	zend_try {
++		php_session_initialize(TSRMLS_C);
++		PS(session_status) = php_session_active;
++		IF_SESSION_VARS() {
++			zend_hash_del(Z_ARRVAL_P(PS(http_session_vars)), progress->key.c, progress->key.len+1);
++		}
++		php_session_flush(TSRMLS_C);
++	} zend_catch {
++		php_session_rfc1867_abandon(TSRMLS_C);
++		zend_bailout();
++	} zend_end_try();
+ } /* }}} */
+ 
+ static int php_session_rfc1867_callback(unsigned int event, void *event_data, void **extra TSRMLS_DC) /* {{{ */
+@@ -2544,15 +2620,14 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 				ALLOC_INIT_ZVAL(progress->data);
+ 				array_init(progress->data);
+ 
+-				ALLOC_INIT_ZVAL(progress->post_bytes_processed);
+-				ZVAL_LONG(progress->post_bytes_processed, data->post_bytes_processed);
++				progress->post_bytes_processed = data->post_bytes_processed;
+ 
+ 				ALLOC_INIT_ZVAL(progress->files);
+ 				array_init(progress->files);
+ 
+ 				add_assoc_long_ex(progress->data, "start_time",      sizeof("start_time"),      (long)sapi_get_request_time(TSRMLS_C));
+ 				add_assoc_long_ex(progress->data, "content_length",  sizeof("content_length"),  progress->content_length);
+-				add_assoc_zval_ex(progress->data, "bytes_processed", sizeof("bytes_processed"), progress->post_bytes_processed);
++				add_assoc_long_ex(progress->data, "bytes_processed", sizeof("bytes_processed"), progress->post_bytes_processed);
+ 				add_assoc_bool_ex(progress->data, "done",            sizeof("done"),            0);
+ 				add_assoc_zval_ex(progress->data, "files",           sizeof("files"),           progress->files);
+ 
+@@ -2565,8 +2640,7 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 			ALLOC_INIT_ZVAL(progress->current_file);
+ 			array_init(progress->current_file);
+ 
+-			ALLOC_INIT_ZVAL(progress->current_file_bytes_processed);
+-			ZVAL_LONG(progress->current_file_bytes_processed, 0);
++			progress->current_file_bytes_processed = 0;
+ 
+ 			/* Each uploaded file has its own array. Trying to make it close to $_FILES entries. */
+ 			add_assoc_string_ex(progress->current_file, "field_name",    sizeof("field_name"),      data->name, 1);
+@@ -2576,11 +2650,11 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 
+ 			add_assoc_bool_ex(progress->current_file, "done",            sizeof("done"),            0);
+ 			add_assoc_long_ex(progress->current_file, "start_time",      sizeof("start_time"),      (long)time(NULL));
+-			add_assoc_zval_ex(progress->current_file, "bytes_processed", sizeof("bytes_processed"), progress->current_file_bytes_processed);
++			add_assoc_long_ex(progress->current_file, "bytes_processed", sizeof("bytes_processed"), progress->current_file_bytes_processed);
+ 
+ 			add_next_index_zval(progress->files, progress->current_file);
+ 
+-			Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
++			progress->post_bytes_processed = data->post_bytes_processed;
+ 
+ 			php_session_rfc1867_update(progress, 0 TSRMLS_CC);
+ 		}
+@@ -2592,8 +2666,8 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 				break;
+ 			}
+ 
+-			Z_LVAL_P(progress->current_file_bytes_processed) = data->offset + data->length;
+-			Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
++			progress->current_file_bytes_processed = data->offset + data->length;
++			progress->post_bytes_processed = data->post_bytes_processed;
+ 
+ 			php_session_rfc1867_update(progress, 0 TSRMLS_CC);
+ 		}
+@@ -2611,7 +2685,7 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 			add_assoc_long_ex(progress->current_file, "error", sizeof("error"), data->cancel_upload);
+ 			add_assoc_bool_ex(progress->current_file, "done",  sizeof("done"),  1);
+ 
+-			Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
++			progress->post_bytes_processed = data->post_bytes_processed;
+ 
+ 			php_session_rfc1867_update(progress, 0 TSRMLS_CC);
+ 		}
+@@ -2622,9 +2696,9 @@ static int php_session_rfc1867_callback(unsigned int event, void *event_data, vo
+ 			if (Z_TYPE(progress->sid) && progress->key.c) {
+ 				if (PS(rfc1867_cleanup)) {
+ 					php_session_rfc1867_cleanup(progress TSRMLS_CC);
+-				} else {
++				} else if (progress->data) { /* NULL when no file was uploaded */
+ 					add_assoc_bool_ex(progress->data, "done", sizeof("done"), 1);
+-					Z_LVAL_P(progress->post_bytes_processed) = data->post_bytes_processed;
++					progress->post_bytes_processed = data->post_bytes_processed;
+ 					php_session_rfc1867_update(progress, 1 TSRMLS_CC);
+ 				}
+ 				php_rshutdown_session_globals(TSRMLS_C);
+@@ -2662,7 +2736,7 @@ zend_module_entry session_module_entry = {
+ 	PHP_MODULE_GLOBALS(ps),
+ 	PHP_GINIT(ps),
+ 	NULL,
+-	NULL,
++	ZEND_MODULE_POST_ZEND_DEACTIVATE_N(session),
+ 	STANDARD_MODULE_PROPERTIES_EX
+ };
+ 
+diff --git a/ext/standard/basic_functions.c b/ext/standard/basic_functions.c
+index 7d0bfed71b8afd1fe300d9a96ee27c1eef36ee96..1587592b9461f005242191e6acf80b5933a432f7 100644
+--- a/ext/standard/basic_functions.c
++++ b/ext/standard/basic_functions.c
+@@ -3381,6 +3381,8 @@ static const zend_module_dep standard_deps[] = { /* {{{ */
+ };
+ /* }}} */
+ 
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(basic);
++
+ zend_module_entry basic_functions_module = { /* {{{ */
+ 	STANDARD_MODULE_HEADER_EX,
+ 	NULL,
+@@ -3393,7 +3395,9 @@ zend_module_entry basic_functions_module = { /* {{{ */
+ 	PHP_RSHUTDOWN(basic),		/* request shutdown */
+ 	PHP_MINFO(basic),			/* extension info */
+ 	PHP_VERSION,				/* extension version */
+-	STANDARD_MODULE_PROPERTIES
++	NO_MODULE_GLOBALS,
++	ZEND_MODULE_POST_ZEND_DEACTIVATE_N(basic),	/* post deactivate */
++	STANDARD_MODULE_PROPERTIES_EX
+ };
+ /* }}} */
+ 
+@@ -3785,6 +3789,29 @@ PHP_RSHUTDOWN_FUNCTION(basic) /* {{{ */
+ }
+ /* }}} */
+ 
++/* {{{ post deactivate
++ * The session upload progress callback serializes and unserializes session
++ * data, and may set URL rewriter variables, while POST data is processed,
++ * i.e. before RINIT of the next request has reset this state. RSHUTDOWN is
++ * skipped when a request is abandoned before the modules were activated,
++ * and the contexts below are not reset there either when a bailout leaves
++ * them in use. Forget them at the end of every request; the request heap
++ * that holds them is released right after this. */
++static ZEND_MODULE_POST_ZEND_DEACTIVATE_D(basic)
++{
++	TSRMLS_FETCH();
++
++	BG(serialize_lock) = 0;
++	memset(&BG(serialize), 0, sizeof(BG(serialize)));
++	memset(&BG(unserialize), 0, sizeof(BG(unserialize)));
++
++	/* everything above "tags" is request data */
++	memset(&BG(url_adapt_state_ex), 0, XtOffsetOf(url_adapt_state_ex_t, tags));
++
++	return SUCCESS;
++}
++/* }}} */
++
+ PHP_MINFO_FUNCTION(basic) /* {{{ */
+ {
+ 	php_info_print_table_start();
+diff --git a/sapi/cgi/cgi_main.c b/sapi/cgi/cgi_main.c
+index 0af98a47d47aa992794840975125a885cab1a716..e2ef9f0f34f284cf444b77a6e56cabdde40db857 100644
+--- a/sapi/cgi/cgi_main.c
++++ b/sapi/cgi/cgi_main.c
+@@ -2321,7 +2321,9 @@ consult the installation file that came with this distribution, or visit \n\
+ 			 * get path_translated */
+ 			if (php_request_startup(TSRMLS_C) == FAILURE) {
+ 				if (fastcgi) {
+-					fcgi_finish_request(request, 1);
++					/* A startup bailout still needs request shutdown before
++					 * this persistent FastCGI process handles another request. */
++					goto fastcgi_request_done;
+ 				}
+ 				SG(server_context) = NULL;
+ 				php_module_shutdown(TSRMLS_C);
+diff --git a/sapi/fpm/fpm/fpm_main.c b/sapi/fpm/fpm/fpm_main.c
+index 56a06f90ee33efdeb392136a3d52a54c20fcc071..31cf9a6b550f7835c027fd685fd2249a3f6b6a3c 100644
+--- a/sapi/fpm/fpm/fpm_main.c
++++ b/sapi/fpm/fpm/fpm_main.c
+@@ -1874,10 +1874,9 @@ consult the installation file that came with this distribution, or visit \n\
+ 			/* request startup only after we've done all we can to
+ 			 *            get path_translated */
+ 			if (php_request_startup(TSRMLS_C) == FAILURE) {
+-				fcgi_finish_request(&request, 1);
+-				SG(server_context) = NULL;
+-				php_module_shutdown(TSRMLS_C);
+-				return FPM_EXIT_SOFTWARE;
++				/* A startup bailout still needs request shutdown before
++				 * this worker handles another FastCGI request. */
++				goto fastcgi_request_done;
+ 			}
+ 
+ 			/* check if request_method has been sent.

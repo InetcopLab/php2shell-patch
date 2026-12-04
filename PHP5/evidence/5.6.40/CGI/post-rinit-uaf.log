@@ -1,0 +1,6 @@
+{
+  "verdict": "NO_UAF_OBSERVED",
+  "reason": "같은 PID의 consumer 정상 완료, 신규 ASan 로그 없음",
+  "result_dir": "/mnt/c/Users/user/Work/AI_VR_Project_260812/artifacts/php5-release-validation/tests/5.6.40/CGI/post-rinit-uaf/results/20261119-095322-954e521d",
+  "asan_uaf_files": []
+}

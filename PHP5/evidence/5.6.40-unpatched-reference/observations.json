@@ -1,0 +1,75 @@
+{
+  "scope": "historical unpatched PHP 5.6.40 observations; not a paired run with the published patch tests",
+  "research78_derived_poc": {
+    "date_utc": "2026-11-15T06:37:33Z",
+    "sapi": "mod_php",
+    "source_sha256": "eb1081f549e9b82b3c094b626e15a11fe154fb096fbc6c2e8336c94774bad3ab",
+    "source_note": "port-adapted 78ResearchLab-derived script; this script is not distributed here",
+    "arguments": [
+      "--path",
+      "/index.php",
+      "--cmd",
+      "true",
+      "--leak-retries",
+      "3",
+      "--r0-hi",
+      "0xC0000"
+    ],
+    "exit_code": 1,
+    "observed_stage": "Stage 1 infoleak failed",
+    "asan_error_type": "heap-use-after-free",
+    "asan_reports": [
+      {
+        "file": "research78-asan-1.log",
+        "sha256": "91e8786db89f32fd21a836be85cc4729b9bfb8e2937d9ac12bb3ebd9a82e352c"
+      },
+      {
+        "file": "research78-asan-2.log",
+        "sha256": "51b8a135f225abf6878e3d3efad3666ec60fd5077510eb7b995a201438259bc0"
+      },
+      {
+        "file": "research78-asan-3.log",
+        "sha256": "fe6de104903eaca6dc67263d5e52d9ba80cbdb6ca1bd5c4218493c6f0ec05326"
+      }
+    ],
+    "runtime": {
+      "USE_ZEND_ALLOC": "1",
+      "memory_limit": "8M",
+      "post_max_size": "64M",
+      "session.upload_progress.enabled": "1",
+      "session.upload_progress.cleanup": "1"
+    }
+  },
+  "post_rinit_probe": {
+    "date_local": "2026-11-17 Asia/Seoul",
+    "results": [
+      {
+        "sapi": "MOD",
+        "verdict": "CONTROL_REPRODUCED",
+        "producer_http": 500,
+        "consumer_http": 0,
+        "asan_error_type": "heap-use-after-free",
+        "asan_report": "post-rinit-mod-asan.log",
+        "asan_sha256": "3355ff1338e81d31a6810c6dc5fb6c5e580f7d2b81e6b4095bde2fec7294c163"
+      },
+      {
+        "sapi": "FPM",
+        "verdict": "CONTROL_REPRODUCED",
+        "producer_http": 500,
+        "consumer_http": 503,
+        "asan_error_type": "heap-use-after-free",
+        "asan_report": "post-rinit-fpm-asan.log",
+        "asan_sha256": "e0b332123edd86b19950865c3d158321249ac9ffb81f49ed7abbde247e322989"
+      },
+      {
+        "sapi": "CGI",
+        "verdict": "CONTROL_REPRODUCED",
+        "producer_http": 500,
+        "consumer_http": 0,
+        "asan_error_type": "heap-use-after-free",
+        "asan_report": "post-rinit-cgi-asan.log",
+        "asan_sha256": "ebdf85856b3c43ff77353e4aa0f133f085abebc58c1e8cca732392ed55bf1ac4"
+      }
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+<?php
+/* Local, crash-only PHP 5.6.40 session lifecycle probe. */
+if (!isset($_GET['k']) || $_GET['k'] !== '__PROBE_TOKEN__') {
+    http_response_code(404);
+    exit;
+}
+
+if (isset($_GET['health'])) {
+    header('Content-Type: text/plain');
+    echo 'PHP_VERSION=', PHP_VERSION, "\n";
+    echo 'PHP_SAPI=', PHP_SAPI, "\n";
+    echo 'PHP_INI=', php_ini_loaded_file(), "\n";
+    echo 'SESSION_NAME=', ini_get('session.name'), "\n";
+    echo 'SESSION_SERIALIZER=', ini_get('session.serialize_handler'), "\n";
+    echo 'PROGRESS_ENABLED=', ini_get('session.upload_progress.enabled'), "\n";
+    echo 'PROGRESS_NAME=', ini_get('session.upload_progress.name'), "\n";
+    echo 'ONLY_COOKIES=', ini_get('session.use_only_cookies'), "\n";
+    echo 'POST_DATA_READING=', ini_get('enable_post_data_reading'), "\n";
+    echo 'PID=', getmypid(), "\n";
+    exit;
+}
+
+session_start();
+if (isset($_GET['seed'])) {
+    $_SESSION['seed'] = str_repeat('S', 32);
+    header('Content-Type: text/plain');
+    echo "SEED_OK PID=", getmypid(), "\n";
+    exit;
+}
+
+if (isset($_POST['p']) && is_string($_POST['p'])) {
+    file_put_contents('__PRODUCER_PID_FILE__', (string) getmypid());
+    /* This happens after request startup and normal RINIT. */
+    ini_set('memory_limit', '__PRODUCER_MEMORY_LIMIT__');
+    session_decode($_POST['p']);
+}
+
+header('Content-Type: text/plain');
+echo "GROW_OK PID=", getmypid(), "\n";

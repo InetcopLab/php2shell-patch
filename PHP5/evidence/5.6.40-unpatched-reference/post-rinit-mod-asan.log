@@ -1,0 +1,92 @@
+=================================================================
+==41== ERROR: AddressSanitizer: heap-use-after-free on address 0x7ffff32b9820 at pc 0x7fffed44524a bp 0x7fffffff9410 sp 0x7fffffff9408
+READ of size 8 at 0x7ffff32b9820 thread T0
+    #0 0x7fffed445249 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x445249)
+    #1 0x7fffed2cccaf (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2cccaf)
+    #2 0x7fffed2c4bf6 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2c4bf6)
+    #3 0x7fffed2d40de (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2d40de)
+    #4 0x7fffed2d456b (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2d456b)
+    #5 0x7fffed2d7f09 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2d7f09)
+    #6 0x7fffed48ed94 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x48ed94)
+    #7 0x7fffed485b00 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x485b00)
+    #8 0x7fffed497d77 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x497d77)
+    #9 0x7fffed4943da (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x4943da)
+    #10 0x7fffed51908a (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x51908a)
+    #11 0x7fffed5b825f (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x5b825f)
+    #12 0x7fffed54d255 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x54d255)
+    #13 0x7fffed49843a (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x49843a)
+    #14 0x7fffed470b54 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x470b54)
+    #15 0x7fffed7915ff (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x7915ff)
+    #16 0x7fffed791ef6 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x791ef6)
+    #17 0x55555545979f (/usr/sbin/apache2+0x5979f)
+    #18 0x555555459ce8 (/usr/sbin/apache2+0x59ce8)
+    #19 0x55555546f2b9 (/usr/sbin/apache2+0x6f2b9)
+    #20 0x55555546f593 (/usr/sbin/apache2+0x6f593)
+    #21 0x55555546c031 (/usr/sbin/apache2+0x6c031)
+    #22 0x555555462e0f (/usr/sbin/apache2+0x62e0f)
+    #23 0x7fffee403766 (/usr/lib/apache2/modules/mod_mpm_prefork.so+0x3766)
+    #24 0x7fffee40396b (/usr/lib/apache2/modules/mod_mpm_prefork.so+0x396b)
+    #25 0x7fffee4046b0 (/usr/lib/apache2/modules/mod_mpm_prefork.so+0x46b0)
+    #26 0x55555543e69d (/usr/sbin/apache2+0x3e69d)
+    #27 0x555555437635 (/usr/sbin/apache2+0x37635)
+    #28 0x7ffff3821f44 (/lib/x86_64-linux-gnu/libc-2.19.so+0x21f44)
+    #29 0x55555543776e (/usr/sbin/apache2+0x3776e)
+0x7ffff32b9820 is located 8224 bytes inside of 262144-byte region [0x7ffff32b7800,0x7ffff32f7800)
+freed by thread T0 here:
+    #0 0x7ffff4c1533a (/usr/lib/x86_64-linux-gnu/libasan.so.0.0.0+0x1533a)
+    #1 0x7fffed51096f (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x51096f)
+    #2 0x7fffed5174ed (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x5174ed)
+    #3 0x7fffed518b8e (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x518b8e)
+    #4 0x7fffed47186a (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x47186a)
+    #5 0x7fffed792496 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x792496)
+    #6 0x55555545979f (/usr/sbin/apache2+0x5979f)
+previously allocated by thread T0 here:
+    #0 0x7ffff4c1541a (/usr/lib/x86_64-linux-gnu/libasan.so.0.0.0+0x1541a)
+    #1 0x7fffed510951 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x510951)
+    #2 0x7fffed513bc7 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x513bc7)
+    #3 0x7fffed517fe2 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x517fe2)
+    #4 0x7fffed445264 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x445264)
+    #5 0x7fffed448ce6 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x448ce6)
+    #6 0x7fffed446c97 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x446c97)
+    #7 0x7fffed448ce6 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x448ce6)
+    #8 0x7fffed446c97 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x446c97)
+    #9 0x7fffed2cccaf (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2cccaf)
+    #10 0x7fffed2c4bf6 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2c4bf6)
+    #11 0x7fffed2c7fa4 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x2c7fa4)
+    #12 0x7fffed78d3eb (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x78d3eb)
+    #13 0x7fffed78edad (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x78edad)
+    #14 0x7fffed64059c (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x64059c)
+    #15 0x7fffed78879e (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x78879e)
+    #16 0x7fffed59374d (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x59374d)
+    #17 0x7fffed474125 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x474125)
+    #18 0x7fffed792392 (/opt/php5-lab/release/php-5.6.40-mod-before-asan/libphp5.so+0x792392)
+    #19 0x55555545979f (/usr/sbin/apache2+0x5979f)
+Shadow bytes around the buggy address:
+  0x10007e64f2b0: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f2c0: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f2d0: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f2e0: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f2f0: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+=>0x10007e64f300: fd fd fd fd[fd]fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f310: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f320: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f330: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f340: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+  0x10007e64f350: fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd fd
+Shadow byte legend (one shadow byte represents 8 application bytes):
+  Addressable:           00
+  Partially addressable: 01 02 03 04 05 06 07 
+  Heap left redzone:     fa
+  Heap righ redzone:     fb
+  Freed Heap region:     fd
+  Stack left redzone:    f1
+  Stack mid redzone:     f2
+  Stack right redzone:   f3
+  Stack partial redzone: f4
+  Stack after return:    f5
+  Stack use after scope: f8
+  Global redzone:        f9
+  Global init order:     f6
+  Poisoned by user:      f7
+  ASan internal:         fe
+==41== ABORTING

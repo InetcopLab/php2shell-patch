@@ -1,0 +1,34 @@
+
+=====================================================================
+PHP         : /mnt/c/Users/user/Work/AI_VR_Project_260812/artifacts/php54-php56-c01-official-rfc1867-phpt-20261118/drivers/php-5.6.40 
+PHP_SAPI    : cli
+PHP_VERSION : 5.6.40
+ZEND_VERSION: 2.6.0
+PHP_OS      : Linux - Linux DESKTOP-4UQE9A2 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64
+INI actual  : /mnt/c/Users/user/Work/AI_VR_Project_260812
+More .INIs  :  
+---------------------------------------------------------------------
+PHP         : /opt/php5-lab/release/php-5.6.40-cgi-before-asan/bin/php-cgi 
+PHP_SAPI    : cgi-fcgi
+PHP_VERSION : 5.6.40
+ZEND_VERSION: 2.6.0
+PHP_OS      : Linux - Linux DESKTOP-4UQE9A2 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64
+INI actual  : /opt/php5-lab/build/php-5.6.40-cgi-release
+More .INIs  : 
+---------------------------------------------------------------------
+CWD         : /mnt/c/Users/user/Work/AI_VR_Project_260812
+Extra dirs  : 
+VALGRIND    : Not used
+=====================================================================
+Running selected tests.
+TEST 1/1 [/root/rfc1867-official-phpt.iX2ewy/rfc1867.phpt]PASS session rfc1867 [/root/rfc1867-official-phpt.iX2ewy/rfc1867.phpt] 
+=====================================================================
+Number of tests :    1                 1
+Tests skipped   :    0 (  0.0%) --------
+Tests warned    :    0 (  0.0%) (  0.0%)
+Tests failed    :    0 (  0.0%) (  0.0%)
+Expected fail   :    0 (  0.0%) (  0.0%)
+Tests passed    :    1 (100.0%) (100.0%)
+---------------------------------------------------------------------
+Time taken      :    0 seconds
+=====================================================================
