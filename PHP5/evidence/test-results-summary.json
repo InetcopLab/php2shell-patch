@@ -1,31 +1,224 @@
 {
-  "research78_pass_rule": "PASS when no request-path ASan file is generated",
-  "patches": {
-    "5.4.45": {
-      "sha256": "911cf1e8005d87dfe9598e65f9da51bd8f1dc9499f7d166f1da323d8e8eff8bf",
-      "adaptation": "RSHUTDOWN hunk location and mod_user_names loop-bound context only"
-    },
-    "5.5.38": {
-      "sha256": "389f515d52ef4dba24a8038df62df147351c175aed9181400adc014f49fd37dc",
-      "adaptation": "none"
-    },
-    "5.6.40": {
-      "sha256": "389f515d52ef4dba24a8038df62df147351c175aed9181400adc014f49fd37dc",
-      "adaptation": "original"
-    }
-  },
+  "date_updated": "2026-12-04",
+  "patch_generation": "patch-2-1 / c03 (PHP 5.6.40 source patch)",
+  "scope": "README test categories only: original 78ResearchLab PoC, Post-RINIT, multipart upload/session, official RFC1867 PHPT",
+  "docker_environment": "Windows host, Docker Desktop, Ubuntu 24.04 containers, ASan; MOD uses Apache prefork; FPM and persistent CGI use one PHP backend worker behind Apache proxy",
+  "worker_settings": "MOD: one Apache worker for 78Research/Post-RINIT, two for concurrent multipart progress polling; FPM/CGI: one PHP backend worker",
+  "research78_interpretation": "All nine clients stopped at the infoleak stage. Zero ASan reports here do not demonstrate that the patch blocked the exploit chain.",
   "results": [
-    {"version":"5.4.45","sapi":"MOD","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"34617a7ded06792d86ca66cdc86a9f36e2b68de823fb69dffea9bbec93a2b148"},
-    {"version":"5.4.45","sapi":"FPM","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"1bf1a9f9feca189351409b0fca160cc91a7043d0b0c7465ccec421cbd464d35b"},
-    {"version":"5.4.45","sapi":"CGI","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"PASS","binary_sha256":"31a307d28cdbe1172f325f0abeee64f0af4e4a683ef3ee57dc59456cb9036ba4"},
-    {"version":"5.5.38","sapi":"MOD","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"d341fa40a79fdd8d80917475864b23d232174e4c361e492ae45bd1b1c56495b7"},
-    {"version":"5.5.38","sapi":"FPM","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"14efdb1558c54a9ee9a8c3e6222b2f4b1c0407e9ee9e872e668530bc823810a1"},
-    {"version":"5.5.38","sapi":"CGI","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"PASS","binary_sha256":"f016789e3b7836b0d9faa8deaaf6e24fd9c8eeb9856abd5671a7125500e45763"},
-    {"version":"5.6.40","sapi":"MOD","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"79b44f0f61cb412559bf031723f84ee4bf07ae68803f1acd53bfe44d54e4f0d9"},
-    {"version":"5.6.40","sapi":"FPM","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"NOT_RUN","binary_sha256":"1c651790c188858e2717c6f08a86a7ad10c6860457ea447bd2243adb5424526e"},
-    {"version":"5.6.40","sapi":"CGI","research78":"PASS","research78_exit":1,"research78_asan_files":0,"multipart":"PASS","rfc1867_replay":"PASS_HTTP_200_FILES_OBSERVED","post_rinit":"NO_UAF_OBSERVED_PRODUCER_500_CONSUMER_200_SAME_PID","official_phpt":"PASS","binary_sha256":"96c789a21ae4e9f80977eed6aaa758e9cd9b1b0e4a7d7f3bff8d5c46b1c61b2d"}
+    {
+      "version": "5.4.45",
+      "patch_sha256": "d6d43b28a7404a290c37b4afe6b2c84f27254dfab7b02f95c15a116d91ccecbc",
+      "docker_image_id": "sha256:8890a8db1de9970beb14b48bb790089091374413ed899beb49204082b2650507",
+      "docker_source_archive_sha256": "25bc4723955f4e352935258002af14a14a9810b491a19400d76fcdfa9d04b28f",
+      "official_rfc1867_phpt": {
+        "result": "PASS_1_OF_1",
+        "log": "5.4.45/official-rfc1867-phpt.log",
+        "target": "CLI harness"
+      },
+      "sapis": {
+        "MOD": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.4.45/MOD/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.4.45/MOD/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.4.45/MOD/multipart.log"
+          }
+        },
+        "FPM": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.4.45/FPM/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.4.45/FPM/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.4.45/FPM/multipart.log"
+          }
+        },
+        "CGI": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.4.45/CGI/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.4.45/CGI/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.4.45/CGI/multipart.log"
+          }
+        }
+      }
+    },
+    {
+      "version": "5.5.38",
+      "patch_sha256": "eb0cf3c63c2f1cf65bc6b2498696907d07d754703e8698df7f79aa11d6d9afed",
+      "docker_image_id": "sha256:19e7d7ad2b79bc55556316f4d4c57a1bf3dda6e963c35f5c8f34d13a0f82ca33",
+      "docker_source_archive_sha256": "cb527c44b48343c8557fe2446464ff1d4695155a95601083e5d1f175df95580f",
+      "official_rfc1867_phpt": {
+        "result": "PASS_1_OF_1",
+        "log": "5.5.38/official-rfc1867-phpt.log",
+        "target": "CLI harness"
+      },
+      "sapis": {
+        "MOD": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.5.38/MOD/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.5.38/MOD/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.5.38/MOD/multipart.log"
+          }
+        },
+        "FPM": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.5.38/FPM/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.5.38/FPM/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.5.38/FPM/multipart.log"
+          }
+        },
+        "CGI": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.5.38/CGI/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.5.38/CGI/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.5.38/CGI/multipart.log"
+          }
+        }
+      }
+    },
+    {
+      "version": "5.6.40",
+      "patch_sha256": "80c4f07aa9120c3ad5ed766247e54cf812d4a9d13c585a8b2d0d7e7f334e9d45",
+      "docker_image_id": "sha256:db976d67a957afc84c0f2c62918497bc33acd6011d891c5d9f03fee3ad49f299",
+      "docker_source_archive_sha256": "56fb9878d12fdd921f6a0897e919f4e980d930160e154cbde2cc6d9206a27cac",
+      "official_rfc1867_phpt": {
+        "result": "PASS_1_OF_1",
+        "log": "5.6.40/official-rfc1867-phpt.log",
+        "target": "CLI runner and CGI request target on 118 server (2026-12-01)"
+      },
+      "sapis": {
+        "MOD": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.6.40/MOD/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.6.40/MOD/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.6.40/MOD/multipart.log"
+          }
+        },
+        "FPM": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.6.40/FPM/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.6.40/FPM/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.6.40/FPM/multipart.log"
+          }
+        },
+        "CGI": {
+          "research78": {
+            "result": "INCONCLUSIVE_INFOLEAK_FAILED",
+            "client_exit": 1,
+            "asan_files_after_run": 0,
+            "log": "5.6.40/CGI/78research.log"
+          },
+          "post_rinit": {
+            "result": "NO_UAF_OBSERVED",
+            "same_worker_consumer_http": 200,
+            "asan_uaf_files": 0,
+            "log": "5.6.40/CGI/post-rinit-uaf.json"
+          },
+          "multipart": {
+            "result": "PASS",
+            "upload_progress": "PASS",
+            "log": "5.6.40/CGI/multipart.log"
+          }
+        }
+      }
+    }
   ],
-  "request_path_asan_file_count": 0,
-  "teardown_observation": "PHP 5.4.45 MOD initial 78Research run had one non-request apache stop helper SIGSEGV; dedicated rerun did not reproduce it",
-  "overall": "PASS_FOR_ALL_NINE_COMBINATIONS_UNDER_USER_DEFINED_RESEARCH78_RULE"
+  "unpatched_reference": "5.6.40-unpatched-reference/ contains a separate older baseline, not a current-patch test",
+  "research78_original_source_sha256": "935fa052776be6bbd280fa07412eef41e8087ac61b20ad08192a8409f8a68133",
+  "research78_port_wrapper_sha256": "eb1081f549e9b82b3c094b626e15a11fe154fb096fbc6c2e8336c94774bad3ab",
+  "research78_client_command": "python3 exploit_78r_port.py 8080 --cmd \"sleep 5; true\""
 }

@@ -1,11 +1,11 @@
+  leak failed (worker not single-prefork, or dtor offset wrong)
 ╔══════════════════════════════════════════════════════════╗
 ║ php2shell                                               ║
 ╚══════════════════════════════════════════════════════════╝
-  target  127.0.0.1:19255/index.php
-  command 'sleep 5; true'
+  target  127.0.0.1:8080/index.php
+  command 'sleep 5; sleep 5; true'
   oracle  sleep-5s (blind timing)
   sweep   112 pages × 4 low-bits  (0x50000..0xc0000, lowbits 0x160,0x100,0x130,0x190)  [packed]
 
   [1] infoleak
-  leak failed (worker not single-prefork, or dtor offset wrong)
-RESULT_DIR=/root/php5-lab-results/78research-20261119T005216Z POC_EXIT=1
+CLIENT_EXIT=1

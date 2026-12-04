@@ -1,9 +1,9 @@
-TARGET=http://127.0.0.1:19155/
-PROBE_READY path=/srv/php5-lab/fpm/before/www/__php2shell_multipart_probe_b9fe8a831309.php sha256=b9fe8a831309a6f1e3ba31cc6a6569ad256acc5c69521edadd2268d4672fb27a
+TARGET=http://127.0.0.1:8080/
+PROBE_READY path=/lab/www/__php2shell_multipart_probe_b9fe8a831309.php sha256=b9fe8a831309a6f1e3ba31cc6a6569ad256acc5c69521edadd2268d4672fb27a
 INIT_HTTP=200 php=5.5.38 session=ok
-SESSION id=hh82gcs9monurq551afnbr3f06 name=PHPSESSID handler=files path=/srv/php5-lab/fpm/before/session
+SESSION id=76237432b9acab8aa860dcbb8a47986e name=PHPSESSID handler=files path=/lab/sessions
 UPLOAD_PROGRESS_CONFIG enabled=1 cleanup=1 name=PHP_SESSION_UPLOAD_PROGRESS freq=1% min_freq=1
-DUMMY_FILE_READY path=/tmp/php-multipart-sample-5e9nnu3i/dummy-upload.bin size=8388608 sha256=2ab594d5c27014ec9cd125c1c32bda7339d5869be72037c3ed8e547298f981cf
+DUMMY_FILE_READY path=/tmp/php-multipart-sample-zmyj4n5m/dummy-upload.bin size=8388608 sha256=2ab594d5c27014ec9cd125c1c32bda7339d5869be72037c3ed8e547298f981cf
 UPLOAD_TRANSFER sent=87382 total=8388608 percent=1.0
 UPLOAD_SERVER_PROGRESS bytes_processed=5381
 UPLOAD_TRANSFER sent=174764 total=8388608 percent=2.1
@@ -112,13 +112,13 @@ UPLOAD_TRANSFER sent=8126526 total=8388608 percent=96.9
 UPLOAD_TRANSFER sent=8213908 total=8388608 percent=97.9
 UPLOAD_TRANSFER sent=8301290 total=8388608 percent=99.0
 UPLOAD_TRANSFER sent=8388608 total=8388608 percent=100.0
-UPLOAD_HTTP=200 elapsed_ms=12045
+UPLOAD_SERVER_PROGRESS bytes_processed=8389092
+UPLOAD_HTTP=200 elapsed_ms=12063
 FILE_UPLOAD=PASS size=8388608 md5=42b5084ddd043e756ae36afd9a3330f3
-SESSION_ROUNDTRIP=PASS returned_id=hh82gcs9monurq551afnbr3f06
-UPLOAD_PROGRESS=PASS samples=12 first=5381 last=7694288
+SESSION_ROUNDTRIP=PASS returned_id=76237432b9acab8aa860dcbb8a47986e
+UPLOAD_PROGRESS=PASS samples=13 first=5381 last=8389092
 PROGRESS_CLEANUP=PASS after=absent
 UPLOAD_TEMP_CLEANUP=PASS
 TEST_SESSION_CLEANUP=PASS
-SAMPLE_CLEANUP=PASS path=/tmp/php-multipart-sample-5e9nnu3i
+SAMPLE_CLEANUP=PASS path=/tmp/php-multipart-sample-zmyj4n5m
 RESULT=PASS
-RESULT_DIR=/root/php5-lab-results/multipart-20261119T005224Z TEST_EXIT=0

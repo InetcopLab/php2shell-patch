@@ -1,7 +1,0 @@
-Syntax OK
-{
-  "verdict": "NO_UAF_OBSERVED",
-  "reason": "같은 PID의 consumer 정상 완료, 신규 ASan 로그 없음",
-  "result_dir": "/mnt/c/Users/user/Work/AI_VR_Project_260812/artifacts/php5-release-validation/tests/5.4.45/FPM/post-rinit-uaf/results/20261119-095151-ec59d9cf",
-  "asan_uaf_files": []
-}

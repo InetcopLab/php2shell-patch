@@ -1,4 +1,4 @@
-# PHP2Shell backport patch candidates for PHP 5
+# PHP2Shell backport patch for PHP 5
 
 [한국어](README-ko.md) | English
 
@@ -11,9 +11,9 @@ The related security advisories are [CVE-2026-109618](https://github.com/php/php
 
 ---
 
-This document presents PHP2Shell backport patch candidates and validation records for PHP 5.\
-AI generated the PHP 5.6.40 patch candidate using recent PHP fixes and external backports as references. The patch files for PHP 5.5.38 and 5.4.45 were prepared from it.\
-The patch candidates are experimental and are not official PHP releases or vendor security updates.\
+This document presents PHP2Shell backport patch and validation records for PHP 5.\
+AI generated the PHP 5.6.40 patch using recent PHP fixes and external backports as references. The patch files for PHP 5.5.38 and 5.4.45 were prepared from it.\
+The patch are experimental and are not official PHP releases or vendor security updates.\
 **Validation results and the scope of testing are documented below.**
 
 ---
@@ -33,7 +33,7 @@ The patch files in this section target only the following three versions.
 
 | Target PHP version | Patch file | Notes |
 | --- | --- | --- |
-| PHP 5.6.40 | [`php-5.6.40-php2shell.patch`](patches/php-5.6.40-php2shell.patch) | AI-generated patch candidate |
+| PHP 5.6.40 | [`php-5.6.40-php2shell.patch`](patches/php-5.6.40-php2shell.patch) | AI-generated patch |
 | PHP 5.5.38 | [`php-5.5.38-php2shell.patch`](patches/php-5.5.38-php2shell.patch) | Identical to the PHP 5.6.40 patch file |
 | PHP 5.4.45 | [`php-5.4.45-php2shell.patch`](patches/php-5.4.45-php2shell.patch) | Adjusted the RSHUTDOWN hunk position and `mod_user_names` context from the PHP 5.6.40 patch file |
 

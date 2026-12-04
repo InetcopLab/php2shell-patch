@@ -1,4 +1,4 @@
-# PHP2Shell PHP 5 백포트 패치 후보
+# PHP2Shell PHP 5 백포트 패치
 
 한국어 | [English](README.md)
 
@@ -11,9 +11,9 @@ multipart 본문을 파싱하던 중 메모리 부족으로 요청 초기화가 
 
 ---
 
-이 문서에는 PHP 5용 PHP2Shell 백포트 패치 후보와 검증 기록을 정리했습니다.\
-AI는 최신 PHP 수정과 외부 백포트 자료를 참고해 PHP 5.6.40 패치 후보를 생성했습니다. 5.5.38과 5.4.45용 패치 파일은 이를 바탕으로 준비했습니다.\
-패치 후보는 실험 단계에 있으며, PHP 프로젝트의 공식 릴리스나 공급업체의 보안 업데이트가 아닙니다.\
+이 문서에는 PHP 5용 PHP2Shell 백포트 패치와 검증 기록을 정리했습니다.\
+AI는 최신 PHP 수정과 외부 백포트 자료를 참고해 PHP 5.6.40 패치를 생성했습니다. 5.5.38과 5.4.45용 패치 파일은 이를 바탕으로 준비했습니다.\
+패치는 실험 단계에 있으며, PHP 프로젝트의 공식 릴리스나 공급업체의 보안 업데이트가 아닙니다.\
 **검증 결과와 시험 범위는 아래에서 확인할 수 있습니다.**
 
 ---
@@ -33,7 +33,7 @@ AI는 최신 PHP 수정과 외부 백포트 자료를 참고해 PHP 5.6.40 패�
 
 | 대상 PHP 버전 | 패치 파일 | 비고 |
 | --- | --- | --- |
-| PHP 5.6.40 | [`php-5.6.40-php2shell.patch`](patches/php-5.6.40-php2shell.patch) | AI가 생성한 패치 후보 |
+| PHP 5.6.40 | [`php-5.6.40-php2shell.patch`](patches/php-5.6.40-php2shell.patch) | AI가 생성한 패치 |
 | PHP 5.5.38 | [`php-5.5.38-php2shell.patch`](patches/php-5.5.38-php2shell.patch) | 5.6.40용 패치 파일과 동일한 내용 |
 | PHP 5.4.45 | [`php-5.4.45-php2shell.patch`](patches/php-5.4.45-php2shell.patch) | 5.6.40용 패치 파일에서 RSHUTDOWN hunk 위치와 `mod_user_names` 문맥 조정 |
 

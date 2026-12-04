@@ -1,11 +1,11 @@
-# PHP2Shell backport patch candidates
+# PHP2Shell backport patch
 
 [한국어](README-ko.md) | English
 
-This repository contains patch candidates and validation records from the PHP2Shell backport effort.\
+This repository contains patch and validation records from the PHP2Shell backport effort.\
 AI-assisted patch generation used recent PHP fixes and external backports as references.\
 See the [PHP 5 documentation](PHP5/README.md) for patch file application instructions and test results.\
-Application instructions and test results for PHP 7 patch candidates will be added later.
+Application instructions and test results for PHP 7 patch will be added later.
 
 ---
 
@@ -39,7 +39,7 @@ The related security advisories are [CVE-2026-109618](https://github.com/php/php
 | 8.2 | Through 8.2.34 | 8.2.35 |
 | 5.4–8.1 | Older unsupported branches | No new upstream release |
 
-### PHP versions with patch candidates
+### PHP versions with patch
 
 | PHP version | Availability | Last updated (YYYY-MM-DD) | Patch file and validation records |
 | --- | --- | --- | --- |
@@ -52,6 +52,6 @@ The related security advisories are [CVE-2026-109618](https://github.com/php/php
 | 7.3.33 | Planned | - | - |
 | 7.4.33 | Planned | - | - |
 
-### Patch candidate feedback
+### Patch feedback
 
-Please submit feedback on these patch candidates through GitHub Issues.
+Please submit feedback on these patch through GitHub Issues.

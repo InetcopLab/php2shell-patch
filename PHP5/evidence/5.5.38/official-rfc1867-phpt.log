@@ -1,27 +1,23 @@
 
+Build complete.
+Don't forget to run 'make test'.
+
+
 =====================================================================
-PHP         : /mnt/c/Users/user/Work/AI_VR_Project_260812/artifacts/php54-php56-c01-official-rfc1867-phpt-20261118/drivers/php-5.5.38 
+PHP         : /opt/php-src/sapi/cli/php 
 PHP_SAPI    : cli
 PHP_VERSION : 5.5.38
 ZEND_VERSION: 2.5.0
-PHP_OS      : Linux - Linux DESKTOP-4UQE9A2 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64
-INI actual  : /mnt/c/Users/user/Work/AI_VR_Project_260812
+PHP_OS      : Linux - Linux d2b44f1565d1 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64
+INI actual  : /opt/php-src/tmp-php.ini
 More .INIs  :  
----------------------------------------------------------------------
-PHP         : /opt/php5-lab/release/php-5.5.38-cgi-before-asan/bin/php-cgi 
-PHP_SAPI    : cgi-fcgi
-PHP_VERSION : 5.5.38
-ZEND_VERSION: 2.5.0
-PHP_OS      : Linux - Linux DESKTOP-4UQE9A2 6.18.58.1-microsoft-standard-WSL2 #1 SMP PREEMPT_DYNAMIC Tue Oct 27 00:24:11 UTC 2026 x86_64
-INI actual  : /opt/php5-lab/build/php-5.5.38-cgi-release
-More .INIs  : 
----------------------------------------------------------------------
-CWD         : /mnt/c/Users/user/Work/AI_VR_Project_260812
+CWD         : /opt/php-src
 Extra dirs  : 
 VALGRIND    : Not used
 =====================================================================
 Running selected tests.
-TEST 1/1 [/root/rfc1867-official-phpt.Y5j05D/rfc1867.phpt]PASS session rfc1867 [/root/rfc1867-official-phpt.Y5j05D/rfc1867.phpt] 
+TEST 1/1 [ext/session/tests/rfc1867.phpt]
+PASS session rfc1867 [ext/session/tests/rfc1867.phpt] 
 =====================================================================
 Number of tests :    1                 1
 Tests skipped   :    0 (  0.0%) --------

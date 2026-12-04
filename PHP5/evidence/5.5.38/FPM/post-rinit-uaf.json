@@ -1,0 +1,81 @@
+{
+  "stage": "AFTER",
+  "transport": "fastcgi",
+  "port": 9000,
+  "expected_version": "5.5.38",
+  "started_at": "2026-12-04T02:10:30.510840+00:00",
+  "verdict": "NO_UAF_OBSERVED",
+  "reason": "같은 PID의 consumer 정상 완료, 신규 ASan 로그 없음",
+  "requests": {
+    "health": {
+      "status": 200,
+      "body": "PHP_VERSION=5.5.38\nPHP_SAPI=fpm-fcgi\nPHP_INI=/usr/local/lib/php.ini\nSESSION_NAME=PHPSESSID\nSESSION_SERIALIZER=php\nPROGRESS_ENABLED=1\nPROGRESS_NAME=PHP_SESSION_UPLOAD_PROGRESS\nONLY_COOKIES=1\nPOST_DATA_READING=1\nPID=82\n",
+      "error": ""
+    },
+    "seed": {
+      "status": 200,
+      "body": "SEED_OK PID=82\n",
+      "error": ""
+    },
+    "producer": {
+      "status": 200,
+      "body": "<br />\n<b>Fatal error</b>:  Allowed memory size of 8388608 bytes exhausted at /opt/php-src/ext/standard/var_unserializer.c:835 (tried to allocate 72 bytes) in <b>/lab/www/php5-uaf-6a77cc7f64bd04f9617a4c16ea97b0e7.php</b> on line <b>35</b><br />\n",
+      "error": ""
+    },
+    "consumer": {
+      "status": 200,
+      "body": "GROW_OK PID=82\n",
+      "error": ""
+    }
+  },
+  "asan_files": [],
+  "paths": {
+    "webroot": "/lab/www",
+    "php_ini": "/usr/local/lib/php.ini",
+    "asan_binary": "/opt/php-src/sapi/fpm/php-fpm",
+    "asan_dir": "/lab/logs"
+  },
+  "asan_binary_facts": {
+    "path": "/opt/php-src/sapi/fpm/php-fpm",
+    "exists": true,
+    "instrumented": true,
+    "libasan_linked": true
+  },
+  "endpoint_path": "/lab/www/php5-uaf-6a77cc7f64bd04f9617a4c16ea97b0e7.php",
+  "endpoint_sha256": "07fa929c3522be90905e76bd283e4f8708468573f562dd4e07f13ea05879c321",
+  "session_id": "f0e45c909b5a8b770ac1ca74cf045dcc",
+  "health": {
+    "PHP_VERSION": "5.5.38",
+    "PHP_SAPI": "fpm-fcgi",
+    "PHP_INI": "/usr/local/lib/php.ini",
+    "SESSION_NAME": "PHPSESSID",
+    "SESSION_SERIALIZER": "php",
+    "PROGRESS_ENABLED": "1",
+    "PROGRESS_NAME": "PHP_SESSION_UPLOAD_PROGRESS",
+    "ONLY_COOKIES": "1",
+    "POST_DATA_READING": "1",
+    "PID": "82"
+  },
+  "runtime_asan_facts": {
+    "maps_readable": true,
+    "binary_mapped": true,
+    "libasan_loaded": true
+  },
+  "preflight_checks": {
+    "php_version": true,
+    "php_ini": true,
+    "serializer": true,
+    "upload_progress": true,
+    "only_cookies": true,
+    "post_data_reading": true,
+    "sapi": true,
+    "asan_runtime": true
+  },
+  "payload_bytes": 738854,
+  "producer_pid": 82,
+  "producer_alive_before_consumer": true,
+  "producer_oom_observed": true,
+  "producer_alive_after_consumer": true,
+  "asan_uaf_files": [],
+  "result_dir": "/lab/post-rinit/20261204-021030-4a0825e9"
+}
