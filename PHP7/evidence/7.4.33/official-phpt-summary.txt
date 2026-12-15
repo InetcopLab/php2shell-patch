@@ -1,0 +1,5 @@
+PHP 7.4.33 official PHPT summary
+PASS 461
+SKIP 11
+XFAIL 2
+FAIL 0

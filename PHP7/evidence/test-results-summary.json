@@ -1,0 +1,116 @@
+{
+  "schema_version": 1,
+  "description": "PHP 7 backport validation results",
+  "versions": {
+    "7.0.33": {
+      "patch_sha256": "3d99e2e00202c641611ad1cdfdce944d3edaff5370837b491d26ebc072ca3dd6",
+      "upload_session_inputs": {
+        "groups_pass": 19,
+        "scenarios_pass": 441,
+        "asan_reports": 0
+      },
+      "post_upload_object_callback": {
+        "callbacks_observed": 0,
+        "attack_inputs": 2
+      },
+      "progress_and_cancel": {
+        "mod_php_pass": 2,
+        "fpm_pass": 2
+      },
+      "official_phpt": {
+        "total": 433,
+        "fail": 0,
+        "note": null
+      },
+      "per_version_results": "7.0.33/summary.json"
+    },
+    "7.1.33": {
+      "patch_sha256": "e416939ff63d4f2ae7ee75b1f6caccb3b70498b8d96a68d12942919860bc9251",
+      "upload_session_inputs": {
+        "groups_pass": 19,
+        "scenarios_pass": 441,
+        "asan_reports": 0
+      },
+      "post_upload_object_callback": {
+        "callbacks_observed": 0,
+        "attack_inputs": 2
+      },
+      "progress_and_cancel": {
+        "mod_php_pass": 2,
+        "fpm_pass": 2
+      },
+      "official_phpt": {
+        "total": 440,
+        "fail": 0,
+        "note": null
+      },
+      "per_version_results": "7.1.33/summary.json"
+    },
+    "7.2.34": {
+      "patch_sha256": "3e18b72597ddc89a9900b121be4c00e5d15bac228c705485a44216903f21bf15",
+      "upload_session_inputs": {
+        "groups_pass": 19,
+        "scenarios_pass": 441,
+        "asan_reports": 0
+      },
+      "post_upload_object_callback": {
+        "callbacks_observed": 0,
+        "attack_inputs": 2
+      },
+      "progress_and_cancel": {
+        "mod_php_pass": 2,
+        "fpm_pass": 2
+      },
+      "official_phpt": {
+        "total": 459,
+        "fail": 0,
+        "note": null
+      },
+      "per_version_results": "7.2.34/summary.json"
+    },
+    "7.3.33": {
+      "patch_sha256": "7c663fc7a505eddaf272c3159cceb5a1e854669de15869733971b79f10c4e034",
+      "upload_session_inputs": {
+        "groups_pass": 19,
+        "scenarios_pass": 441,
+        "asan_reports": 0
+      },
+      "post_upload_object_callback": {
+        "callbacks_observed": 0,
+        "attack_inputs": 2
+      },
+      "progress_and_cancel": {
+        "mod_php_pass": 2,
+        "fpm_pass": 2
+      },
+      "official_phpt": {
+        "total": 464,
+        "fail": 1,
+        "note": "one failure shared with parent build"
+      },
+      "per_version_results": "7.3.33/summary.json"
+    },
+    "7.4.33": {
+      "patch_sha256": "422b7330d582fca36ee2e677a68b436af5a347c3243202625cdfa6c15aba2d16",
+      "upload_session_inputs": {
+        "groups_pass": 18,
+        "scenarios_pass": 433,
+        "asan_reports": 0
+      },
+      "post_upload_object_callback": {
+        "callbacks_observed": 0,
+        "attack_inputs": 2
+      },
+      "progress_and_cancel": {
+        "mod_php_pass": 2,
+        "fpm_pass": 2
+      },
+      "official_phpt": {
+        "total": 474,
+        "fail": 0,
+        "note": null
+      },
+      "per_version_results": "7.4.33/summary.json"
+    }
+  }
+}

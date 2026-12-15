@@ -1,0 +1,8 @@
+{
+  "version": "7.4.33",
+  "group": "progress-ref-php-serialize",
+  "sapi": "mod",
+  "scenarios": 12,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

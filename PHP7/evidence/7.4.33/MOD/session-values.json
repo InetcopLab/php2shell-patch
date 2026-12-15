@@ -1,0 +1,8 @@
+{
+  "version": "7.4.33",
+  "group": "session-values",
+  "sapi": "mod",
+  "scenarios": 2,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

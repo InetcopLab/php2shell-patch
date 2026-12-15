@@ -1,0 +1,11 @@
+{
+  "version": "7.1.33",
+  "sapi": "fpm",
+  "scenarios": 2,
+  "status": "PASS",
+  "progress_visible": true,
+  "upload_cancelled": true,
+  "progress_removed": true,
+  "session_values_preserved": true,
+  "asan_reports": 0
+}

@@ -1,0 +1,13 @@
+{
+  "version": "7.3.33",
+  "patch_sha256": "7c663fc7a505eddaf272c3159cceb5a1e854669de15869733971b79f10c4e034",
+  "groups_pass": 19,
+  "scenarios_pass": 441,
+  "asan_reports": 0,
+  "official_phpt": {
+    "pass": 441,
+    "skip": 19,
+    "xfail": 3,
+    "fail": 1
+  }
+}

@@ -1,0 +1,8 @@
+{
+  "version": "7.0.33",
+  "group": "wddx",
+  "sapi": "mod",
+  "scenarios": 4,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

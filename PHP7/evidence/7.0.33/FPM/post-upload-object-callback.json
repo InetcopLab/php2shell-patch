@@ -1,0 +1,9 @@
+{
+  "version": "7.0.33",
+  "sapi": "fpm",
+  "attack_inputs": 2,
+  "callbacks_after_upload": 0,
+  "request_sequences_http_200": 6,
+  "asan_reports": 0,
+  "status": "PASS"
+}

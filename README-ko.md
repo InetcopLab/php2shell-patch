@@ -4,8 +4,7 @@
 
 이 저장소에는 PHP2Shell 백포트 작업의 패치 검증 기록이 있습니다.\
 AI는 최신 PHP 수정과 외부 백포트 자료를 참고해 패치 생성했습니다.\
-PHP 5 패치의 적용 방법과 시험 결과는 [PHP 5 문서](PHP5/README-ko.md)에서 확인할 수 있습니다.\
-PHP 7 패치의 적용 방법과 시험 결과는 추후 추가할 예정입니다.
+PHP 5와 PHP 7 패치의 적용 방법과 시험 범위는 [PHP 5 문서](PHP5/README-ko.md)와 [PHP 7 문서](PHP7/README-ko.md)에서 확인할 수 있습니다.
 
 ---
 
@@ -47,11 +46,11 @@ multipart 본문을 파싱하던 중 메모리 부족으로 요청 초기화가 
 | 5.4.45 | 제공 중 | 2026-12-03 | [패치 파일](PHP5/patches/php-5.4.45-php2shell.patch) · [검증 로그](PHP5/evidence/5.4.45/) |
 | 5.5.38 | 제공 중 | 2026-12-03 | [패치 파일](PHP5/patches/php-5.5.38-php2shell.patch) · [검증 로그](PHP5/evidence/5.5.38/) |
 | 5.6.40 | 제공 중 | 2026-12-03 | [패치 파일](PHP5/patches/php-5.6.40-php2shell.patch) · [검증 로그](PHP5/evidence/5.6.40/) |
-| 7.0.33 | 제공 예정 | - | - |
-| 7.1.33 | 제공 예정 | - | - |
-| 7.2.34 | 제공 예정 | - | - |
-| 7.3.33 | 제공 예정 | - | - |
-| 7.4.33 | 제공 예정 | - | - |
+| 7.0.33 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.0.33-php2shell.patch) · [검증 자료](PHP7/evidence/) |
+| 7.1.33 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.1.33-php2shell.patch) · [검증 자료](PHP7/evidence/) |
+| 7.2.34 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.2.34-php2shell.patch) · [검증 자료](PHP7/evidence/) |
+| 7.3.33 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.3.33-php2shell.patch) · [검증 자료](PHP7/evidence/) |
+| 7.4.33 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.4.33-php2shell.patch) · [검증 자료](PHP7/evidence/) |
 
 ### 패치 피드백
 패치에 대한 의견은 GitHub Issues에 남겨 주세요.

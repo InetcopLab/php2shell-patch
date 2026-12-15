@@ -1,0 +1,8 @@
+{
+  "version": "7.1.33",
+  "group": "progress-text",
+  "sapi": "mod",
+  "scenarios": 9,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

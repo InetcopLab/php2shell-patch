@@ -1,0 +1,8 @@
+{
+  "version": "7.0.33",
+  "group": "abort-size",
+  "sapi": "mod",
+  "scenarios": 27,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

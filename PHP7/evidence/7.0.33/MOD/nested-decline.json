@@ -1,0 +1,8 @@
+{
+  "version": "7.0.33",
+  "group": "nested-decline",
+  "sapi": "mod",
+  "scenarios": 6,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

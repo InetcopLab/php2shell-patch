@@ -1,0 +1,6 @@
+PHP 7.3.33 official PHPT summary
+PASS 441
+SKIP 19
+XFAIL 3
+FAIL 1
+The one FAIL was also observed in the parent build.

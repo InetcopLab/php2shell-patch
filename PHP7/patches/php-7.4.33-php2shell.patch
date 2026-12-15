@@ -1,0 +1,2378 @@
+diff --git a/ext/date/php_date.c b/ext/date/php_date.c
+--- a/ext/date/php_date.c
++++ b/ext/date/php_date.c
+@@ -722,15 +722,22 @@
+ 	timelib_tzinfo_dtor(tzi);
+ } /* }}} */
+ 
+-/* {{{ PHP_RINIT_FUNCTION */
+-PHP_RINIT_FUNCTION(date)
+-{
+-	if (DATEG(timezone)) {
+-		efree(DATEG(timezone));
+-	}
++PHPAPI void php_date_early_rinit(void)
++{
+ 	DATEG(timezone) = NULL;
+ 	DATEG(tzcache) = NULL;
+ 	DATEG(last_errors) = NULL;
++}
++
++/* {{{ PHP_RINIT_FUNCTION */
++PHP_RINIT_FUNCTION(date)
++{
++	if (DATEG(timezone)) {
++		efree(DATEG(timezone));
++	}
++	DATEG(timezone) = NULL;
++	DATEG(tzcache) = NULL;
++	DATEG(last_errors) = NULL;
+ 
+ 	return SUCCESS;
+ }
+@@ -750,6 +757,11 @@
+ 
+ ZEND_MODULE_POST_ZEND_DEACTIVATE_D(date)
+ {
++	/* This runs even if request startup aborted before RSHUTDOWN. */
++	if (DATEG(timezone)) {
++		efree(DATEG(timezone));
++		DATEG(timezone) = NULL;
++	}
+ 	if (DATEG(tzcache)) {
+ 		zend_hash_destroy(DATEG(tzcache));
+ 		FREE_HASHTABLE(DATEG(tzcache));
+diff --git a/ext/date/php_date.h b/ext/date/php_date.h
+--- a/ext/date/php_date.h
++++ b/ext/date/php_date.h
+@@ -125,6 +125,8 @@
+ PHP_MINFO_FUNCTION(date);
+ ZEND_MODULE_POST_ZEND_DEACTIVATE_D(date);
+ 
++PHPAPI void php_date_early_rinit(void);
++
+ typedef struct _php_date_obj php_date_obj;
+ typedef struct _php_timezone_obj php_timezone_obj;
+ typedef struct _php_interval_obj php_interval_obj;
+diff --git a/ext/session/php_session.h b/ext/session/php_session.h
+--- a/ext/session/php_session.h
++++ b/ext/session/php_session.h
+@@ -203,6 +203,11 @@
+ 	zend_bool in_save_handler; /* state if session is in save handler or not */
+ 	zend_bool set_handler;     /* state if session module i setting handler or not */
+ 	zend_string *session_vars; /* serialized original session data */
++	zend_bool in_rfc1867_update; /* upload progress is running before module RINIT */
++	zend_string *rfc1867_session_data; /* byte-preserved record used by the RFC1867 writer */
++	zend_string *rfc1867_progress_key; /* non-owning pointer valid during an update */
++	zend_bool rfc1867_skip_write; /* removing progress would renumber later references */
++	zend_bool rfc1867_keep_local_progress; /* invalid SID had no stored data to expose */
+ } php_ps_globals;
+ 
+ typedef php_ps_globals zend_ps_globals;
+diff --git a/ext/session/session.c b/ext/session/session.c
+--- a/ext/session/session.c
++++ b/ext/session/session.c
+@@ -86,14 +86,35 @@
+ #define IF_SESSION_VARS() \
+ 	if (Z_ISREF_P(&PS(http_session_vars)) && Z_TYPE_P(Z_REFVAL(PS(http_session_vars))) == IS_ARRAY)
+ 
++/* The engine gives a modified INI value back (zend_restore_ini_entry_cb()) at the
++ * end of a request, at the end of a sub request and when a request is declined
++ * while it runs. It releases the value string whatever the handler answers, and
++ * several handlers keep a pointer to that string in the session globals. A
++ * handler that refuses to restore therefore leaves the session module with a
++ * dangling pointer and with a value that differs from ini_get(). Restoring must
++ * always be accepted; only a change requested by the script is refused. */
++#define SESSION_INI_RESTORING(stage) \
++	((stage) == ZEND_INI_STAGE_DEACTIVATE || (stage) == ZEND_INI_STAGE_SHUTDOWN)
++
+ #define SESSION_CHECK_ACTIVE_STATE	\
+-	if (PS(session_status) == php_session_active) {	\
++	if (PS(session_status) == php_session_active && !SESSION_INI_RESTORING(stage)) {	\
+ 		php_error_docref(NULL, E_WARNING, "A session is active. You cannot change the session module's ini settings at this time");	\
+ 		return FAILURE;	\
+ 	}
+ 
++/* For the handlers that select the module of an open session. They do not keep
++ * the value string, so refusing the restore is safe there and the open session
++ * keeps the module it was started with. The next RINIT selects it again. */
++#define SESSION_CHECK_ACTIVE_STATE_KEEP_MODULE	\
++	if (PS(session_status) == php_session_active) {	\
++		if (!SESSION_INI_RESTORING(stage)) {	\
++			php_error_docref(NULL, E_WARNING, "A session is active. You cannot change the session module's ini settings at this time");	\
++		}	\
++		return FAILURE;	\
++	}
++
+ #define SESSION_CHECK_OUTPUT_STATE										\
+-	if (SG(headers_sent) && stage != ZEND_INI_STAGE_DEACTIVATE) {												\
++	if (SG(headers_sent) && !SESSION_INI_RESTORING(stage)) {												\
+ 		php_error_docref(NULL, E_WARNING, "Headers already sent. You cannot change the session module's ini settings at this time");	\
+ 		return FAILURE;													\
+ 	}
+@@ -117,6 +138,11 @@
+ 	PS(set_handler) = 0;
+ 	PS(mod_data) = NULL;
+ 	PS(mod_user_is_open) = 0;
++	PS(in_rfc1867_update) = 0;
++	PS(rfc1867_session_data) = NULL;
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(rfc1867_keep_local_progress) = 0;
+ 	PS(define_sid) = 1;
+ 	PS(session_vars) = NULL;
+ 	PS(module_number) = my_module_number;
+@@ -146,6 +172,14 @@
+ 		zend_string_release_ex(PS(session_vars), 0);
+ 		PS(session_vars) = NULL;
+ 	}
++	if (PS(rfc1867_session_data)) {
++		zend_string_release_ex(PS(rfc1867_session_data), 0);
++		PS(rfc1867_session_data) = NULL;
++	}
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(rfc1867_keep_local_progress) = 0;
++	PS(in_rfc1867_update) = 0;
+ 
+ 	/* User save handlers may end up directly here by misuse, bugs in user script, etc. */
+ 	/* Set session status to prevent error while restoring save handler INI value. */
+@@ -454,8 +488,20 @@
+ 		if (PS(lazy_write)) {
+ 			PS(session_vars) = zend_string_copy(val);
+ 		}
+-		php_session_decode(val);
+-		zend_string_release_ex(val, 0);
++		if (PS(in_rfc1867_update)) {
++			/* Upload progress runs before RINIT. Its stricter decoder must not
++			 * destroy a session that a normal session_start() could still read. */
++			int decode_result = PS(serializer)
++				? PS(serializer)->decode(ZSTR_VAL(val), ZSTR_LEN(val)) : FAILURE;
++			zend_string_release_ex(val, 0);
++			if (decode_result == FAILURE) {
++				php_session_abort();
++				return FAILURE;
++			}
++		} else {
++			php_session_decode(val);
++			zend_string_release_ex(val, 0);
++		}
+ 	}
+ 	return SUCCESS;
+ }
+@@ -533,7 +579,7 @@
+ {
+ 	const ps_module *tmp;
+ 
+-	SESSION_CHECK_ACTIVE_STATE;
++	SESSION_CHECK_ACTIVE_STATE_KEEP_MODULE;
+ 	SESSION_CHECK_OUTPUT_STATE;
+ 
+ 	tmp = _php_find_ps_module(ZSTR_VAL(new_value));
+@@ -548,7 +594,7 @@
+ 		}
+ 
+ 		/* Do not output error when restoring ini options. */
+-		if (stage != ZEND_INI_STAGE_DEACTIVATE) {
++		if (!SESSION_INI_RESTORING(stage)) {
+ 			php_error_docref(NULL, err_type, "Cannot find save handler '%s'", ZSTR_VAL(new_value));
+ 		}
+ 
+@@ -572,7 +618,7 @@
+ {
+ 	const ps_serializer *tmp;
+ 
+-	SESSION_CHECK_ACTIVE_STATE;
++	SESSION_CHECK_ACTIVE_STATE_KEEP_MODULE;
+ 	SESSION_CHECK_OUTPUT_STATE;
+ 
+ 	tmp = _php_find_ps_serializer(ZSTR_VAL(new_value));
+@@ -587,7 +633,7 @@
+ 		}
+ 
+ 		/* Do not output error when restoring ini options. */
+-		if (stage != ZEND_INI_STAGE_DEACTIVATE) {
++		if (!SESSION_INI_RESTORING(stage)) {
+ 			php_error_docref(NULL, err_type, "Cannot find serialization handler '%s'", ZSTR_VAL(new_value));
+ 		}
+ 		return FAILURE;
+@@ -664,7 +710,7 @@
+ 		}
+ 
+ 		/* Do not output error when restoring ini options. */
+-		if (stage != ZEND_INI_STAGE_DEACTIVATE) {
++		if (!SESSION_INI_RESTORING(stage)) {
+ 			php_error_docref(NULL, err_type, "session.name cannot be a numeric or empty '%s'", ZSTR_VAL(new_value));
+ 		}
+ 		return FAILURE;
+@@ -835,10 +881,281 @@
+ /* ***************
+    * Serializers *
+    *************** */
+-PS_SERIALIZER_ENCODE_FUNC(php_serialize) /* {{{ */
++
++static void php_session_unserialize_init(php_unserialize_data_t *var_hash)
++{
++	PHP_VAR_UNSERIALIZE_INIT(*var_hash);
++	if (PS(in_rfc1867_update)) {
++		php_var_unserialize_set_incomplete_classes_only(*var_hash, 1);
++	}
++}
++
++static void php_session_rfc1867_replace_session_data(zend_string *data)
++{
++	if (PS(rfc1867_session_data)) {
++		zend_string_release_ex(PS(rfc1867_session_data), 0);
++	}
++	PS(rfc1867_session_data) = data;
++}
++
++static zend_bool php_session_rfc1867_is_progress_key(zend_string *key)
++{
++	return PS(rfc1867_progress_key)
++		&& zend_string_equals(key, PS(rfc1867_progress_key));
++}
++
++/* Removing an earlier entry is safe when later entries contain no encoded
++ * references. A C: payload may hide references, so treat it as ambiguous. */
++static zval *php_session_rfc1867_progress_var(void)
++{
++	if (!PS(rfc1867_progress_key)) {
++		return NULL;
++	}
++	return php_get_session_var(PS(rfc1867_progress_key));
++}
++
++static int php_session_rfc1867_array_info(const char *val, size_t vallen,
++		zend_ulong *elements, size_t *body_offset)
++{
++	const unsigned char *start = (const unsigned char *) val;
++	const unsigned char *p = start;
++	const unsigned char *end = start + vallen;
++	zend_ulong count = 0;
++
++	if (vallen < sizeof("a:0:{}") - 1 || p[0] != 'a' || p[1] != ':') {
++		return FAILURE;
++	}
++	p += 2;
++	if (p >= end || *p < '0' || *p > '9') {
++		return FAILURE;
++	}
++	do {
++		zend_ulong digit = (zend_ulong) (*p - '0');
++		if (count > (ZEND_ULONG_MAX - digit) / 10) {
++			return FAILURE;
++		}
++		count = count * 10 + digit;
++		p++;
++	} while (p < end && *p >= '0' && *p <= '9');
++	if ((size_t) (end - p) < 3 || p[0] != ':' || p[1] != '{' || end[-1] != '}') {
++		return FAILURE;
++	}
++
++	*elements = count;
++	*body_offset = (size_t) (p + 2 - start);
++	return SUCCESS;
++}
++
++/* Serialized references (r:N; and R:N;) number the values of the whole record.
++ * The writer removes the old progress value and appends the new one at the end,
++ * so every later value moves down by the number of values the old one used.
++ * Keep the references of the later entries pointing at the same values by
++ * moving their numbers as well, instead of leaving the record untouched. */
++typedef struct {
++	zend_ulong slots;         /* values registered by the entries read so far */
++	zend_ulong removed_first; /* values registered before the removed progress value */
++	zend_ulong removed_slots; /* values registered by the removed progress value */
++	zend_bool progress_seen;
++	zend_bool unreliable;     /* a C: payload may register values that are not counted */
++} php_session_rfc1867_slots;
++
++static int php_session_rfc1867_append_renumbered(smart_str *out, const char *entry_start,
++		const char *entry_end, php_unserialize_data_t var_hash, const php_session_rfc1867_slots *map)
++{
++	size_t count, i;
++	const php_var_reference_token *tokens = php_var_unserialize_reference_tokens(var_hash, &count);
++	const char *pos = entry_start;
++
++	for (i = 0; i < count; i++) {
++		const char *token = (const char *) tokens[i].start;
++		zend_ulong id = (zend_ulong) tokens[i].id;
++
++		if (token < pos || token + tokens[i].length > entry_end) {
++			return FAILURE;
++		}
++		if (id > map->removed_first + map->removed_slots) {
++			id -= map->removed_slots;
++		} else if (id > map->removed_first) {
++			/* The reference points into the value that is removed. */
++			return FAILURE;
++		}
++		smart_str_appendl(out, pos, (size_t) (token - pos));
++		smart_str_appendl(out, token, 2);
++		smart_str_append_unsigned(out, id);
++		smart_str_appendc(out, ';');
++		pos = token + tokens[i].length;
++	}
++	smart_str_appendl(out, pos, (size_t) (entry_end - pos));
++	return SUCCESS;
++}
++
++/* Called after the value of one entry was parsed. "first_slot" is the slot count
++ * of var_hash before that value. Entries other than the progress entry are
++ * appended to "data"; the stored record is kept byte-exact (rfc1867_skip_write)
++ * only when a reference cannot be renumbered safely. */
++static void php_session_rfc1867_keep_entry(php_session_rfc1867_slots *map, smart_str *data,
++		zend_string *name, const char *entry_start, const char *entry_end,
++		php_unserialize_data_t var_hash, zend_ulong first_slot)
++{
++	zend_ulong used = php_var_unserialize_slot_count(var_hash) - first_slot;
++	zend_bool has_reference = php_var_unserialize_take_reference_token(var_hash);
++	zend_bool has_custom = php_var_unserialize_take_custom_token(var_hash);
++
++	if (php_session_rfc1867_is_progress_key(name)) {
++		if (map->progress_seen) {
++			PS(rfc1867_skip_write) = 1;
++		}
++		map->progress_seen = 1;
++		map->removed_first = map->slots;
++		map->removed_slots = used;
++	} else if (map->progress_seen && has_reference) {
++		if (has_custom || map->unreliable
++		 || php_session_rfc1867_append_renumbered(data, entry_start, entry_end, var_hash, map) == FAILURE) {
++			PS(rfc1867_skip_write) = 1;
++		}
++	} else {
++		smart_str_appendl(data, entry_start, (size_t) (entry_end - entry_start));
++	}
++	if (has_custom) {
++		map->unreliable = 1;
++	}
++	map->slots += used;
++}
++
++/* Keep the current serialized array byte-exact, except for the entry that this
++ * update owns. The next write appends the current progress value once. */
++static int php_session_rfc1867_filter_php_serialize(const char *val, size_t vallen)
++{
++	zend_ulong elements, kept = 0, i, first_slot;
++	size_t body_offset;
++	const unsigned char *p, *end, *entry_start;
++	php_unserialize_data_t var_hash;
++	smart_str body = {0};
++	smart_str filtered = {0};
++	zval *key, *value;
++	php_session_rfc1867_slots map = {1, 0, 0, 0, 0}; /* slot 1 is the array itself */
++
++	if (php_session_rfc1867_array_info(val, vallen, &elements, &body_offset) == FAILURE) {
++		return FAILURE;
++	}
++
++	p = (const unsigned char *) val + body_offset;
++	end = (const unsigned char *) val + vallen - 1;
++	php_session_unserialize_init(&var_hash);
++
++	for (i = 0; i < elements; i++) {
++		entry_start = p;
++		key = var_tmp_var(&var_hash);
++		if (!php_var_unserialize(key, &p, end, &var_hash)) {
++			goto failure;
++		}
++		/* Keys are not registered values, but this call registers one. */
++		php_var_unserialize_take_reference_token(var_hash);
++		php_var_unserialize_take_custom_token(var_hash);
++		php_var_unserialize_clear_reference_tokens(var_hash);
++		first_slot = php_var_unserialize_slot_count(var_hash);
++		value = var_tmp_var(&var_hash);
++		if (!php_var_unserialize(value, &p, end, &var_hash)) {
++			goto failure;
++		}
++		if (Z_TYPE_P(key) == IS_STRING
++		 && php_session_rfc1867_is_progress_key(Z_STR_P(key))) {
++			php_session_rfc1867_keep_entry(&map, &body, Z_STR_P(key),
++				(const char *) entry_start, (const char *) p, var_hash, first_slot);
++		} else {
++			php_session_rfc1867_keep_entry(&map, &body, ZSTR_EMPTY_ALLOC(),
++				(const char *) entry_start, (const char *) p, var_hash, first_slot);
++			kept++;
++		}
++	}
++
++	if (p != end) {
++		goto failure;
++	}
++	PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++
++	if (PS(rfc1867_skip_write)) {
++		/* A reference cannot be renumbered safely. Keep the stored record
++		 * byte-exact instead. */
++		smart_str_free(&body);
++		php_session_rfc1867_replace_session_data(zend_string_init(val, vallen, 0));
++		return SUCCESS;
++	}
++
++	if (kept == elements) {
++		smart_str_free(&body);
++		php_session_rfc1867_replace_session_data(zend_string_init(val, vallen, 0));
++		return SUCCESS;
++	}
++
++	smart_str_appends(&filtered, "a:");
++	smart_str_append_unsigned(&filtered, kept);
++	smart_str_appendl(&filtered, ":{", 2);
++	if (body.s) {
++		smart_str_append(&filtered, body.s);
++	}
++	smart_str_appendc(&filtered, '}');
++	smart_str_0(&filtered);
++	smart_str_free(&body);
++	php_session_rfc1867_replace_session_data(filtered.s);
++	return SUCCESS;
++
++failure:
++	PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++	smart_str_free(&body);
++	return FAILURE;
++}
++
++static zend_string *php_session_rfc1867_encode_php_serialize(void)
+ {
+ 	smart_str buf = {0};
+ 	php_serialize_data_t var_hash;
++	zend_string *data = PS(rfc1867_session_data);
++	zval *progress = php_session_rfc1867_progress_var();
++	zend_ulong elements = 0;
++	size_t body_offset = 0;
++
++	if (!progress) {
++		return data
++			? zend_string_copy(data)
++			: zend_string_init("a:0:{}", sizeof("a:0:{}") - 1, 0);
++	}
++	if (data && php_session_rfc1867_array_info(
++			ZSTR_VAL(data), ZSTR_LEN(data), &elements, &body_offset) == FAILURE) {
++		return NULL;
++	}
++	if (elements == ZEND_ULONG_MAX) {
++		return NULL;
++	}
++
++	smart_str_appends(&buf, "a:");
++	smart_str_append_unsigned(&buf, elements + 1);
++	smart_str_appendl(&buf, ":{", 2);
++	if (data && ZSTR_LEN(data) > body_offset + 1) {
++		smart_str_appendl(&buf, ZSTR_VAL(data) + body_offset,
++			ZSTR_LEN(data) - body_offset - 1);
++	}
++	{
++		zval key;
++		ZVAL_STR(&key, PS(rfc1867_progress_key));
++		PHP_VAR_SERIALIZE_INIT(var_hash);
++		php_var_serialize(&buf, &key, &var_hash);
++		php_var_serialize(&buf, progress, &var_hash);
++		PHP_VAR_SERIALIZE_DESTROY(var_hash);
++	}
++	smart_str_appendc(&buf, '}');
++	smart_str_0(&buf);
++	return buf.s;
++}
++
++PS_SERIALIZER_ENCODE_FUNC(php_serialize) /* {{{ */
++{
++	smart_str buf = {0};
++	php_serialize_data_t var_hash;
++
++	if (PS(in_rfc1867_update)) {
++		return php_session_rfc1867_encode_php_serialize();
++	}
+ 
+ 	IF_SESSION_VARS() {
+ 		PHP_VAR_SERIALIZE_INIT(var_hash);
+@@ -851,6 +1168,7 @@
+ 
+ PS_SERIALIZER_DECODE_FUNC(php_serialize) /* {{{ */
+ {
++	const char *start = val;
+ 	const char *endptr = val + vallen;
+ 	zval session_vars;
+ 	php_unserialize_data_t var_hash;
+@@ -858,10 +1176,20 @@
+ 	zend_string *var_name = zend_string_init("_SESSION", sizeof("_SESSION") - 1, 0);
+ 
+ 	ZVAL_NULL(&session_vars);
+-	PHP_VAR_UNSERIALIZE_INIT(var_hash);
++	php_session_unserialize_init(&var_hash);
+ 	result = php_var_unserialize(
+ 		&session_vars, (const unsigned char **)&val, (const unsigned char *)endptr, &var_hash);
+ 	PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++	if (PS(in_rfc1867_update)) {
++		if (!vallen) {
++			php_session_rfc1867_replace_session_data(NULL);
++		} else if (!result || val != endptr || Z_TYPE(session_vars) != IS_ARRAY
++		 || php_session_rfc1867_filter_php_serialize(start, vallen) == FAILURE) {
++			zval_ptr_dtor(&session_vars);
++			zend_string_release_ex(var_name, 0);
++			return FAILURE;
++		}
++	}
+ 	if (!result) {
+ 		zval_ptr_dtor(&session_vars);
+ 		ZVAL_NULL(&session_vars);
+@@ -890,6 +1218,22 @@
+ 	smart_str buf = {0};
+ 	php_serialize_data_t var_hash;
+ 	PS_ENCODE_VARS;
++
++	if (PS(in_rfc1867_update)) {
++		zval *progress = php_session_rfc1867_progress_var();
++		if (PS(rfc1867_session_data)) {
++			smart_str_append(&buf, PS(rfc1867_session_data));
++		}
++		if (progress && ZSTR_LEN(PS(rfc1867_progress_key)) <= PS_BIN_MAX) {
++			PHP_VAR_SERIALIZE_INIT(var_hash);
++			smart_str_appendc(&buf, (unsigned char) ZSTR_LEN(PS(rfc1867_progress_key)));
++			smart_str_append(&buf, PS(rfc1867_progress_key));
++			php_var_serialize(&buf, progress, &var_hash);
++			PHP_VAR_SERIALIZE_DESTROY(var_hash);
++		}
++		smart_str_0(&buf);
++		return buf.s;
++	}
+ 
+ 	PHP_VAR_SERIALIZE_INIT(var_hash);
+ 
+@@ -911,24 +1255,34 @@
+ {
+ 	const char *p;
+ 	const char *endptr = val + vallen;
++	const char *entry_start;
+ 	int namelen;
+ 	zend_string *name;
+ 	php_unserialize_data_t var_hash;
+ 	zval *current, rv;
+-
+-	PHP_VAR_UNSERIALIZE_INIT(var_hash);
++	smart_str session_data = {0};
++	php_session_rfc1867_slots map = {0, 0, 0, 0, 0};
++	zend_ulong first_slot = 0;
++
++	php_session_unserialize_init(&var_hash);
+ 
+ 	for (p = val; p < endptr; ) {
++		entry_start = p;
+ 		namelen = ((unsigned char)(*p)) & (~PS_BIN_UNDEF);
+ 
+ 		if (namelen < 0 || namelen > PS_BIN_MAX || (p + namelen) >= endptr) {
+ 			PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++			smart_str_free(&session_data);
+ 			return FAILURE;
+ 		}
+ 
+ 		name = zend_string_init(p + 1, namelen, 0);
+ 		p += namelen + 1;
+ 		current = var_tmp_var(&var_hash);
++		if (PS(in_rfc1867_update)) {
++			php_var_unserialize_clear_reference_tokens(var_hash);
++			first_slot = php_var_unserialize_slot_count(var_hash);
++		}
+ 
+ 		if (php_var_unserialize(current, (const unsigned char **) &p, (const unsigned char *) endptr, &var_hash)) {
+ 			ZVAL_PTR(&rv, current);
+@@ -937,13 +1291,28 @@
+ 			zend_string_release_ex(name, 0);
+ 			php_session_normalize_vars();
+ 			PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++			smart_str_free(&session_data);
+ 			return FAILURE;
++		}
++		if (PS(in_rfc1867_update)) {
++			php_session_rfc1867_keep_entry(&map, &session_data, name, entry_start, p, var_hash, first_slot);
+ 		}
+ 		zend_string_release_ex(name, 0);
+ 	}
+ 
+ 	php_session_normalize_vars();
+ 	PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++	if (PS(in_rfc1867_update)) {
++		if (PS(rfc1867_skip_write)) {
++			smart_str_free(&session_data);
++			php_session_rfc1867_replace_session_data(zend_string_init(val, vallen, 0));
++		} else {
++			if (session_data.s) {
++				smart_str_0(&session_data);
++			}
++			php_session_rfc1867_replace_session_data(session_data.s);
++		}
++	}
+ 
+ 	return SUCCESS;
+ }
+@@ -956,6 +1325,29 @@
+ 	smart_str buf = {0};
+ 	php_serialize_data_t var_hash;
+ 	PS_ENCODE_VARS;
++
++	if (PS(in_rfc1867_update)) {
++		zval *progress = php_session_rfc1867_progress_var();
++		if (PS(rfc1867_session_data)) {
++			smart_str_append(&buf, PS(rfc1867_session_data));
++		}
++		if (progress) {
++			if (memchr(ZSTR_VAL(PS(rfc1867_progress_key)), PS_DELIMITER,
++					ZSTR_LEN(PS(rfc1867_progress_key)))) {
++				smart_str_free(&buf);
++				/* An unrepresentable progress name must not erase the session. */
++				return PS(rfc1867_session_data)
++					? zend_string_copy(PS(rfc1867_session_data)) : ZSTR_EMPTY_ALLOC();
++			}
++			PHP_VAR_SERIALIZE_INIT(var_hash);
++			smart_str_append(&buf, PS(rfc1867_progress_key));
++			smart_str_appendc(&buf, PS_DELIMITER);
++			php_var_serialize(&buf, progress, &var_hash);
++			PHP_VAR_SERIALIZE_DESTROY(var_hash);
++		}
++		smart_str_0(&buf);
++		return buf.s;
++	}
+ 
+ 	PHP_VAR_SERIALIZE_INIT(var_hash);
+ 
+@@ -981,20 +1373,30 @@
+ {
+ 	const char *p, *q;
+ 	const char *endptr = val + vallen;
++	const char *entry_start;
+ 	ptrdiff_t namelen;
+ 	zend_string *name;
+ 	int retval = SUCCESS;
+ 	php_unserialize_data_t var_hash;
+ 	zval *current, rv;
+-
+-	PHP_VAR_UNSERIALIZE_INIT(var_hash);
++	smart_str session_data = {0};
++	php_session_rfc1867_slots map = {0, 0, 0, 0, 0};
++	zend_ulong first_slot = 0;
++
++	php_session_unserialize_init(&var_hash);
+ 
+ 	p = val;
+ 
+ 	while (p < endptr) {
++		entry_start = p;
+ 		q = p;
+ 		while (*q != PS_DELIMITER) {
+-			if (++q >= endptr) goto break_outer_loop;
++			if (++q >= endptr) {
++				if (PS(in_rfc1867_update)) {
++					retval = FAILURE;
++				}
++				goto break_outer_loop;
++			}
+ 		}
+ 
+ 		namelen = q - p;
+@@ -1002,6 +1404,10 @@
+ 		q++;
+ 
+ 		current = var_tmp_var(&var_hash);
++		if (PS(in_rfc1867_update)) {
++			php_var_unserialize_clear_reference_tokens(var_hash);
++			first_slot = php_var_unserialize_slot_count(var_hash);
++		}
+ 		if (php_var_unserialize(current, (const unsigned char **)&q, (const unsigned char *)endptr, &var_hash)) {
+ 			ZVAL_PTR(&rv, current);
+ 			php_set_session_var(name, &rv, &var_hash);
+@@ -1010,6 +1416,9 @@
+ 			retval = FAILURE;
+ 			goto break_outer_loop;
+ 		}
++		if (PS(in_rfc1867_update)) {
++			php_session_rfc1867_keep_entry(&map, &session_data, name, entry_start, q, var_hash, first_slot);
++		}
+ 		zend_string_release_ex(name, 0);
+ 		p = q;
+ 	}
+@@ -1018,6 +1427,19 @@
+ 	php_session_normalize_vars();
+ 
+ 	PHP_VAR_UNSERIALIZE_DESTROY(var_hash);
++	if (PS(in_rfc1867_update) && retval == SUCCESS) {
++		if (PS(rfc1867_skip_write)) {
++			smart_str_free(&session_data);
++			php_session_rfc1867_replace_session_data(zend_string_init(val, vallen, 0));
++		} else {
++			if (session_data.s) {
++				smart_str_0(&session_data);
++			}
++			php_session_rfc1867_replace_session_data(session_data.s);
++		}
++	} else {
++		smart_str_free(&session_data);
++	}
+ 
+ 	return retval;
+ }
+@@ -2851,11 +3273,69 @@
+    * Module Setup and Destruction *
+    ******************************** */
+ 
++/* A request that ends inside php_request_startup() skips the RSHUTDOWN of every
++ * module (PG(modules_activated) is still 0). If the session was already opened
++ * by then (session.auto_start), the save handler and its lock, the "session is
++ * open" state and the user handler callbacks of that request would stay behind
++ * and be seen by the next request served by the same process.
++ *
++ * Close what is left of the interrupted start-up without running user code.
++ * "late" is set once the executor has been torn down: values owned by the
++ * request are then already gone, so only the built-in files handler is closed
++ * (a handler of another extension may depend on resources released earlier) and
++ * no zval is touched. */
++static void php_session_abandon(zend_bool late) /* {{{ */
++{
++	int i;
++
++	if (PS(mod) && PS(mod_data) && !PS(mod_user_implemented)
++	 && (!late || (PS(mod)->s_name && !strcmp(PS(mod)->s_name, "files")))) {
++		zend_try {
++			PS(mod)->s_close(&PS(mod_data));
++		} zend_end_try();
++	}
++	PS(mod_data) = NULL;
++	PS(mod_user_is_open) = 0;
++	PS(in_save_handler) = 0;
++	PS(session_status) = php_session_none;
++	PS(mod_user_implemented) = 0;
++
++	for (i = 0; i < PS_NUM_APIS; i++) {
++		if (!late && !Z_ISUNDEF(PS(mod_user_names).names[i])) {
++			zval_ptr_dtor(&PS(mod_user_names).names[i]);
++		}
++		ZVAL_UNDEF(&PS(mod_user_names).names[i]);
++	}
++	if (!late && !Z_ISUNDEF(PS(http_session_vars))) {
++		zval_ptr_dtor(&PS(http_session_vars));
++	}
++	ZVAL_UNDEF(&PS(http_session_vars));
++	/* The strings below belong to the request memory, which is released right
++	 * after the request ends. */
++	PS(id) = NULL;
++	PS(session_vars) = NULL;
++	PS(rfc1867_session_data) = NULL;
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(rfc1867_keep_local_progress) = 0;
++	PS(in_rfc1867_update) = 0;
++} /* }}} */
++
+ static int php_rinit_session(zend_bool auto_start) /* {{{ */
+ {
++	int i;
++
+ 	php_rinit_session_globals();
+ 
++	/* These selections and callback zvals belong to the current request. A
++	 * bailout may have skipped the previous request's normal shutdown. */
+ 	PS(mod) = NULL;
++	PS(serializer) = NULL;
++	PS(mod_user_implemented) = 0;
++	for (i = 0; i < PS_NUM_APIS; i++) {
++		ZVAL_UNDEF(&PS(mod_user_names).names[i]);
++	}
++
+ 	{
+ 		char *value;
+ 
+@@ -2865,7 +3345,7 @@
+ 		}
+ 	}
+ 
+-	if (PS(serializer) == NULL) {
++	{
+ 		char *value;
+ 
+ 		value = zend_ini_string("session.serialize_handler", sizeof("session.serialize_handler") - 1, 0);
+@@ -2881,7 +3361,13 @@
+ 	}
+ 
+ 	if (auto_start) {
+-		php_session_start();
++		zend_try {
++			php_session_start();
++		} zend_catch {
++			/* e.g. the stored record exceeds memory_limit while it is decoded */
++			php_session_abandon(0);
++			zend_bailout();
++		} zend_end_try();
+ 	}
+ 
+ 	return SUCCESS;
+@@ -2912,6 +3398,20 @@
+ 		}
+ 	}
+ 
++	return SUCCESS;
++}
++/* }}} */
++
++/* Safety net for a request whose RSHUTDOWN was skipped after the session was
++ * opened by other means than the guarded auto start above (for example a later
++ * module's RINIT that ended the request). It runs after the executor is gone
++ * and before the request memory is released. After a regular RSHUTDOWN there is
++ * nothing left to do. */
++static int php_session_post_deactivate(void) /* {{{ */
++{
++	if (PS(mod_data) || PS(session_status) == php_session_active) {
++		php_session_abandon(1);
++	}
+ 	return SUCCESS;
+ }
+ /* }}} */
+@@ -2930,6 +3430,11 @@
+ 	ps_globals->mod = NULL;
+ 	ps_globals->serializer = NULL;
+ 	ps_globals->mod_data = NULL;
++	ps_globals->in_rfc1867_update = 0;
++	ps_globals->rfc1867_session_data = NULL;
++	ps_globals->rfc1867_progress_key = NULL;
++	ps_globals->rfc1867_skip_write = 0;
++	ps_globals->rfc1867_keep_local_progress = 0;
+ 	ps_globals->session_status = php_session_none;
+ 	ps_globals->default_mod = NULL;
+ 	ps_globals->mod_user_implemented = 0;
+@@ -3120,7 +3625,21 @@
+ 	return Z_TYPE_P(cancel_upload) == IS_TRUE;
+ } /* }}} */
+ 
+-static void php_session_rfc1867_update(php_session_rfc1867_progress *progress, int force_update) /* {{{ */
++/* A bailout during the pre-RINIT upload hook skips normal module shutdown.
++ * Release an open native handler before the next request can lock the same SID. */
++static void php_session_rfc1867_close_on_bailout(void)
++{
++	if (PS(mod) && PS(mod_data) && !PS(mod_user_implemented)) {
++		PS(mod)->s_close(&PS(mod_data));
++	}
++	PS(session_status) = php_session_none;
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(rfc1867_keep_local_progress) = 0;
++	PS(in_rfc1867_update) = 0;
++}
++
++static void php_session_rfc1867_update_impl(php_session_rfc1867_progress *progress, int force_update) /* {{{ */
+ {
+ 	if (!force_update) {
+ 		if (Z_LVAL_P(progress->post_bytes_processed) < progress->next_update) {
+@@ -3141,29 +3660,108 @@
+ 		progress->next_update = Z_LVAL_P(progress->post_bytes_processed) + progress->update_step;
+ 	}
+ 
+-	php_session_initialize();
+-	PS(session_status) = php_session_active;
++	/* This runs before module RINIT, so object resolution and callbacks are forbidden. */
++	PS(in_rfc1867_update) = 1;
++	PS(rfc1867_progress_key) = progress->key.s;
++	PS(rfc1867_skip_write) = 0;
++	PS(rfc1867_keep_local_progress) = 0;
++	php_session_rfc1867_replace_session_data(NULL);
++	if (php_session_initialize() == FAILURE || PS(session_status) != php_session_active) {
++		/* An invalid SID has no decoded session data. Preserve the original
++		 * local progress observation while keeping the save handler closed. */
++		if (PS(mod) && PS(mod)->s_name && !strcmp(PS(mod)->s_name, "files")
++		 && PS(id) && php_session_valid_key(ZSTR_VAL(PS(id))) == FAILURE
++		 && !PS(mod_data) && !PS(mod_user_implemented)) {
++			IF_SESSION_VARS() {
++				zval *sess_var = Z_REFVAL(PS(http_session_vars));
++				SEPARATE_ARRAY(sess_var);
++				Z_TRY_ADDREF(progress->data);
++				zend_hash_update(Z_ARRVAL_P(sess_var), progress->key.s, &progress->data);
++				PS(session_status) = php_session_active;
++				php_session_flush(1);
++				PS(rfc1867_keep_local_progress) = 1;
++			}
++		}
++		PS(rfc1867_progress_key) = NULL;
++		PS(rfc1867_skip_write) = 0;
++		PS(in_rfc1867_update) = 0;
++		return;
++	}
+ 	IF_SESSION_VARS() {
+ 		zval *sess_var = Z_REFVAL(PS(http_session_vars));
+-		SEPARATE_ARRAY(sess_var);
+ 
+ 		progress->cancel_upload |= php_check_cancel_upload(progress);
+-		Z_TRY_ADDREF(progress->data);
+-		zend_hash_update(Z_ARRVAL_P(sess_var), progress->key.s, &progress->data);
+-	}
+-	php_session_flush(1);
++		if (!PS(rfc1867_skip_write)) {
++			SEPARATE_ARRAY(sess_var);
++			Z_TRY_ADDREF(progress->data);
++			zend_hash_update(Z_ARRVAL_P(sess_var), progress->key.s, &progress->data);
++		}
++	}
++	/* A numbering conflict leaves the stored record untouched but still closes
++	 * the save handler so this worker can continue serving requests. */
++	php_session_flush(!PS(rfc1867_skip_write));
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(in_rfc1867_update) = 0;
+ } /* }}} */
+ 
++static void php_session_rfc1867_update(php_session_rfc1867_progress *progress, int force_update) /* {{{ */
++{
++	zend_try {
++		php_session_rfc1867_update_impl(progress, force_update);
++	} zend_catch {
++		php_session_rfc1867_close_on_bailout();
++		zend_bailout();
++	} zend_end_try();
++} /* }}} */
++
++static void php_session_rfc1867_cleanup_impl(php_session_rfc1867_progress *progress) /* {{{ */
++{
++	PS(in_rfc1867_update) = 1;
++	PS(rfc1867_progress_key) = progress->key.s;
++	PS(rfc1867_skip_write) = 0;
++	php_session_rfc1867_replace_session_data(NULL);
++	if (php_session_initialize() == FAILURE || PS(session_status) != php_session_active) {
++		if (PS(mod) && PS(mod)->s_name && !strcmp(PS(mod)->s_name, "files")
++		 && PS(id) && php_session_valid_key(ZSTR_VAL(PS(id))) == FAILURE
++		 && !PS(mod_data) && !PS(mod_user_implemented)) {
++			IF_SESSION_VARS() {
++				zval *sess_var = Z_REFVAL(PS(http_session_vars));
++				SEPARATE_ARRAY(sess_var);
++				zend_hash_del(Z_ARRVAL_P(sess_var), progress->key.s);
++				PS(session_status) = php_session_active;
++				php_session_flush(1);
++			}
++		}
++		PS(rfc1867_keep_local_progress) = 0;
++		PS(rfc1867_progress_key) = NULL;
++		PS(rfc1867_skip_write) = 0;
++		PS(in_rfc1867_update) = 0;
++		return;
++	}
++	IF_SESSION_VARS() {
++		if (!PS(rfc1867_skip_write)) {
++			zval *sess_var = Z_REFVAL(PS(http_session_vars));
++			SEPARATE_ARRAY(sess_var);
++			zend_hash_del(Z_ARRVAL_P(sess_var), progress->key.s);
++		}
++	}
++	/* Cleanup must also preserve a record whose trailing references cannot be
++	 * renumbered safely. php_session_flush(0) only closes the handler. */
++	php_session_flush(!PS(rfc1867_skip_write));
++	PS(rfc1867_progress_key) = NULL;
++	PS(rfc1867_skip_write) = 0;
++	PS(in_rfc1867_update) = 0;
++} /* }}} */
++
+ static void php_session_rfc1867_cleanup(php_session_rfc1867_progress *progress) /* {{{ */
+ {
+-	php_session_initialize();
+-	PS(session_status) = php_session_active;
+-	IF_SESSION_VARS() {
+-		zval *sess_var = Z_REFVAL(PS(http_session_vars));
+-		SEPARATE_ARRAY(sess_var);
+-		zend_hash_del(Z_ARRVAL_P(sess_var), progress->key.s);
+-	}
+-	php_session_flush(1);
++	zend_try {
++		php_session_rfc1867_cleanup_impl(progress);
++	} zend_catch {
++		php_session_rfc1867_close_on_bailout();
++		zend_bailout();
++	} zend_end_try();
+ } /* }}} */
+ 
+ static int php_session_rfc1867_callback(unsigned int event, void *event_data, void **extra) /* {{{ */
+@@ -3175,6 +3773,10 @@
+ 		retval = php_session_rfc1867_orig_callback(event, event_data, extra);
+ 	}
+ 	if (!PS(rfc1867_enabled)) {
++		return retval;
++	}
++	if (PG(modules_activated)) {
++		/* A user-triggered multipart parse must not mutate the active session. */
+ 		return retval;
+ 	}
+ 
+@@ -3183,6 +3785,7 @@
+ 	switch(event) {
+ 		case MULTIPART_EVENT_START: {
+ 			multipart_event_start *data = (multipart_event_start *) event_data;
++			php_rinit_session_globals();
+ 			progress = ecalloc(1, sizeof(php_session_rfc1867_progress));
+ 			progress->content_length = data->content_length;
+ 			progress->sname_len  = strlen(PS(session_name));
+@@ -3317,6 +3920,7 @@
+ 		break;
+ 		case MULTIPART_EVENT_END: {
+ 			multipart_event_end *data = (multipart_event_end *) event_data;
++			zend_bool keep_local_progress = PS(rfc1867_keep_local_progress);
+ 
+ 			if (Z_TYPE(progress->sid) && progress->key.s) {
+ 				if (PS(rfc1867_cleanup)) {
+@@ -3329,6 +3933,7 @@
+ 						php_session_rfc1867_update(progress, 1);
+ 					}
+ 				}
++				keep_local_progress = PS(rfc1867_keep_local_progress);
+ 				php_rshutdown_session_globals();
+ 			}
+ 
+@@ -3340,6 +3945,14 @@
+ 			efree(progress);
+ 			progress = NULL;
+ 			PS(rfc1867_progress) = NULL;
++
++			/* An invalid SID read yielded no decoded session data. */
++			if (!keep_local_progress) {
++				zend_string *session_var_name = zend_string_init("_SESSION", sizeof("_SESSION") - 1, 0);
++				zend_delete_global_variable(session_var_name);
++				zend_string_release_ex(session_var_name, 0);
++			}
++			PS(rfc1867_keep_local_progress) = 0;
+ 		}
+ 		break;
+ 	}
+@@ -3364,7 +3977,7 @@
+ 	PHP_MODULE_GLOBALS(ps),
+ 	PHP_GINIT(ps),
+ 	NULL,
+-	NULL,
++	php_session_post_deactivate,
+ 	STANDARD_MODULE_PROPERTIES_EX
+ };
+ 
+diff --git a/ext/session/tests/rfc1867_incomplete_class_reserved_props.phpt b/ext/session/tests/rfc1867_incomplete_class_reserved_props.phpt
+new file mode 100644
+--- /dev/null
++++ b/ext/session/tests/rfc1867_incomplete_class_reserved_props.phpt
+@@ -0,0 +1,149 @@
++--TEST--
++session rfc1867: reserved incomplete-class property names do not block upload progress
++--EXTENSIONS--
++session
++--SKIPIF--
++<?php
++include('skipif.inc');
++if (!getenv('TEST_PHP_CGI_EXECUTABLE')) {
++    die('skip CGI not available');
++}
++?>
++--FILE--
++<?php
++
++/* Backport of the official PHP 8.2.35 test (the Enum_Case case is dropped —
++ * enums do not exist before PHP 8.1, so MAGIC_MEMBER_ENUM_CASE is unused). */
++
++$dir = __DIR__ . '/rfc1867_incomplete_class_reserved_props';
++@mkdir($dir);
++$sid = 'rfc1867reservedprops';
++$file = "$dir/sess_$sid";
++$worker = "$dir/worker.php";
++file_put_contents($worker, '<?php');
++
++/* The handler decodes the record with every object kept as
++ * __PHP_Incomplete_Class, which keeps its own bookkeeping under these property
++ * names. Stored properties with the same names are dropped from that decoded
++ * copy instead of replacing the bookkeeping. The record itself is written back
++ * from its original bytes, so the progress entry is still appended. */
++$cases = [
++    'control'          => 'x|O:8:"stdClass":1:{s:1:"a";i:1;}',
++    'Class_Name'       => 'x|O:8:"stdClass":1:{s:27:"__PHP_Incomplete_Class_Name";s:3:"foo";}',
++    'Class_Serialized' => 'x|O:8:"stdClass":1:{s:33:"__PHP_Incomplete_Class_Serialized";s:3:"foo";}',
++    'nested'           => 'x|a:1:{i:0;O:8:"stdClass":1:{s:27:"__PHP_Incomplete_Class_Name";s:3:"foo";}}',
++    'mangled'          => 'x|O:8:"stdClass":1:{s:30:"' . "\0" . 'A' . "\0" . '__PHP_Incomplete_Class_Name";s:3:"foo";}',
++    'corrupt'          => 'x|not-serialized-at-all',
++];
++
++$log = "$dir/php-warnings.log";
++$boundary = '---------------------------20896060251896012921717172737';
++$body = "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"PHPSESSID\"\r\n\r\n$sid\r\n"
++      . "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\r\n\r\nkey\r\n"
++      . "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"file1\"; filename=\"file1.txt\"\r\n\r\n1\r\n"
++      . "--$boundary--\r\n";
++
++$ini = [
++    'error_reporting' => 'E_ALL',
++    'log_errors' => '1',
++    'error_log' => $log,
++    'html_errors' => '0',
++    'file_uploads' => '1',
++    'upload_max_filesize' => '1024',
++    'session.save_path' => $dir,
++    'session.name' => 'PHPSESSID',
++    'session.use_strict_mode' => '0',
++    'session.use_cookies' => '1',
++    'session.use_only_cookies' => '0',
++    'session.cache_limiter' => '',
++    'session.save_handler' => 'files',
++    'session.serialize_handler' => 'php',
++    'session.upload_progress.enabled' => '1',
++    'session.upload_progress.cleanup' => '0',
++    'session.upload_progress.prefix' => 'upload_progress_',
++    'session.upload_progress.name' => 'PHP_SESSION_UPLOAD_PROGRESS',
++    'session.upload_progress.freq' => '1%',
++    'session.upload_progress.min_freq' => '0.0000000001',
++];
++
++/* php-cgi is started with -n, so a shared session module has to be named again. */
++$extension_dir = ini_get('extension_dir');
++foreach (['session.' . PHP_SHLIB_SUFFIX, 'php_session.' . PHP_SHLIB_SUFFIX] as $module) {
++    if ($extension_dir !== false && file_exists("$extension_dir/$module")) {
++        $ini['extension_dir'] = $extension_dir;
++        $ini['extension'] = $module;
++        break;
++    }
++}
++
++$cmd = [getenv('TEST_PHP_CGI_EXECUTABLE'), '-n', '-q'];
++foreach ($ini as $name => $value) {
++    $cmd[] = '-d';
++    $cmd[] = "$name=$value";
++}
++$cmd[] = '-f';
++$cmd[] = $worker;
++
++$env = getenv();
++$env['REDIRECT_STATUS'] = '1';
++$env['REQUEST_METHOD'] = 'POST';
++$env['CONTENT_TYPE'] = "multipart/form-data; boundary=$boundary";
++$env['CONTENT_LENGTH'] = (string) strlen($body);
++$env['SCRIPT_FILENAME'] = $worker;
++$env['PATH_TRANSLATED'] = $worker;
++$env['QUERY_STRING'] = '';
++
++foreach ($cases as $label => $record) {
++    file_put_contents($file, $record);
++    @unlink($log);
++
++    $pipes = [];
++    $proc = proc_open(
++        implode(' ', array_map('escapeshellarg', $cmd)),
++        [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
++        $pipes,
++        $dir,
++        $env
++    );
++    fwrite($pipes[0], $body);
++    fclose($pipes[0]);
++    $out = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
++    fclose($pipes[1]);
++    fclose($pipes[2]);
++    proc_close($proc);
++
++    /* The stricter upload decoder may refuse a record that a later normal
++     * session_start() can read. Refusal must neither erase it nor mint a SID. */
++    $content = file_exists($file) ? file_get_contents($file) : '';
++    $exact = $content === $record;
++    /* An accepted record keeps its original bytes followed by the progress entry. */
++    $kept = $exact || strpos($content, $record . 'upload_progress_key|a:') === 0;
++    $files = glob("$dir/sess_*");
++    printf("%-16s exact record: %-5s original kept: %-5s single SID: %-5s no cookie: %s\n", $label,
++        var_export($exact, true),
++        var_export($kept, true),
++        var_export(count($files) === 1 && $files[0] === $file, true),
++        var_export(stripos($out, 'Set-Cookie:') === false, true));
++}
++
++?>
++--CLEAN--
++<?php
++$dir = __DIR__ . '/rfc1867_incomplete_class_reserved_props';
++@unlink("$dir/worker.php");
++@unlink("$dir/php-warnings.log");
++foreach (glob("$dir/sess_*") as $f) {
++    unlink($f);
++}
++@rmdir($dir);
++?>
++--EXPECT--
++control          exact record: false original kept: true  single SID: true  no cookie: true
++Class_Name       exact record: false original kept: true  single SID: true  no cookie: true
++Class_Serialized exact record: false original kept: true  single SID: true  no cookie: true
++nested           exact record: false original kept: true  single SID: true  no cookie: true
++mangled          exact record: false original kept: true  single SID: true  no cookie: true
++corrupt          exact record: true  original kept: true  single SID: true  no cookie: true
+diff --git a/ext/session/tests/rfc1867_no_user_code.phpt b/ext/session/tests/rfc1867_no_user_code.phpt
+new file mode 100644
+--- /dev/null
++++ b/ext/session/tests/rfc1867_no_user_code.phpt
+@@ -0,0 +1,212 @@
++--TEST--
++session rfc1867: the upload progress update resolves no classes, keeps the session data intact and leaves no $_SESSION behind
++--EXTENSIONS--
++session
++--SKIPIF--
++<?php
++include('skipif.inc');
++if (!getenv('TEST_PHP_CGI_EXECUTABLE')) {
++    die('skip CGI not available');
++}
++?>
++--FILE--
++<?php
++
++/* Backport of the official PHP 8.2.35 test (the enum/E: part is dropped —
++ * enums do not exist before PHP 8.1). */
++
++$dir = __DIR__ . '/rfc1867_no_user_code';
++@mkdir($dir);
++$sid = 'rfc1867nousercode';
++$file = "$dir/sess_$sid";
++$worker = "$dir/worker.php";
++
++/* A hand-written record, as session_encode() produces it for the `php` handler:
++ * an object with __wakeup(), one with __unserialize(), a Serializable payload
++ * (C:), and a class that does not exist. Writing it directly leaves the
++ * session module untouched until the upload progress handler runs, as in a
++ * real request. */
++$record = 'w|O:1:"W":1:{s:1:"a";i:1;}'
++        . 'u|O:1:"U":1:{s:1:"a";i:2;}'
++        . 'c|C:4:"Cust":7:{payload}'
++        . 'm|O:7:"Missing":1:{s:1:"x";i:3;}';
++file_put_contents($file, $record);
++
++/* None of these classes exist while the handler decodes the record: the request
++ * script is not even compiled yet. With the real classes, C:4:"Cust" loses its
++ * payload. The handler keeps every object as __PHP_Incomplete_Class instead
++ * and writes it back unchanged. */
++file_put_contents($worker, <<<'PHP'
++<?php
++$record = getenv('TEST_SESSION_RECORD');
++$file = getenv('TEST_SESSION_FILE');
++
++spl_autoload_register(function ($class) { echo "autoload($class)\n"; });
++
++class W {
++    public $a = 1;
++    function __wakeup() {
++        echo "W::__wakeup\n";
++    }
++    function __sleep() {
++        echo "W::__sleep\n"; return ['a'];
++    }
++}
++
++class U {
++    public $a = 2;
++    function __unserialize(array $d) {
++        echo "U::__unserialize\n";
++        $this->a = $d['a'];
++    }
++    function __serialize(): array {
++        echo "U::__serialize\n";
++        return ['a' => $this->a];
++    }
++}
++
++class Cust implements Serializable {
++    public $x = 'payload';
++    function serialize() {
++        return $this->x;
++    }
++    function unserialize($d) {
++        $this->x = $d;
++    }
++}
++
++/* The handler needs a $_SESSION to decode the record into, and registers it in
++ * the global symbol table. This script has not called session_start(), so it
++ * must not be left behind: it would otherwise expose the session data of
++ * whatever id the request body carried. */
++var_dump(array_key_exists('_SESSION', $GLOBALS));
++var_dump(session_status() === PHP_SESSION_NONE);
++
++echo "--- record after the update:\n";
++$after = file_get_contents($file);
++var_dump(substr($after, 0, strlen($record)) === $record);
++var_dump(substr($after, strlen($record), strlen('upload_progress_key|')));
++
++echo "--- session_start():\n";
++session_start();
++var_dump(session_id());
++var_dump($_SESSION['w']->a, $_SESSION['u']->a, $_SESSION['c']->x);
++var_dump($_SESSION['m']);
++var_dump(isset($_SESSION['upload_progress_key']['bytes_processed']));
++session_destroy();
++PHP
++);
++
++$boundary = '---------------------------20896060251896012921717172737';
++$body = "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"PHPSESSID\"\r\n\r\n$sid\r\n"
++      . "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\r\n\r\nkey\r\n"
++      . "--$boundary\r\n"
++      . "Content-Disposition: form-data; name=\"file1\"; filename=\"file1.txt\"\r\n\r\n1\r\n"
++      . "--$boundary--\r\n";
++
++$ini = [
++    'error_reporting' => 'E_ALL&~E_DEPRECATED',
++    'file_uploads' => '1',
++    'upload_max_filesize' => '1024',
++    'session.save_path' => $dir,
++    'session.name' => 'PHPSESSID',
++    'session.use_strict_mode' => '0',
++    'session.use_cookies' => '0',
++    'session.use_only_cookies' => '0',
++    'session.cache_limiter' => '',
++    'session.save_handler' => 'files',
++    'session.serialize_handler' => 'php',
++    'session.upload_progress.enabled' => '1',
++    'session.upload_progress.cleanup' => '0',
++    'session.upload_progress.prefix' => 'upload_progress_',
++    'session.upload_progress.name' => 'PHP_SESSION_UPLOAD_PROGRESS',
++    'session.upload_progress.freq' => '1%',
++    'session.upload_progress.min_freq' => '0.0000000001',
++];
++
++/* php-cgi is started with -n, so a shared session module has to be named again. */
++$extension_dir = ini_get('extension_dir');
++foreach (['session.' . PHP_SHLIB_SUFFIX, 'php_session.' . PHP_SHLIB_SUFFIX] as $module) {
++    if ($extension_dir !== false && file_exists("$extension_dir/$module")) {
++        $ini['extension_dir'] = $extension_dir;
++        $ini['extension'] = $module;
++        break;
++    }
++}
++
++$cmd = [getenv('TEST_PHP_CGI_EXECUTABLE'), '-n', '-q'];
++foreach ($ini as $name => $value) {
++    $cmd[] = '-d';
++    $cmd[] = "$name=$value";
++}
++$cmd[] = '-f';
++$cmd[] = $worker;
++
++$env = getenv();
++$env['REDIRECT_STATUS'] = '1';
++$env['REQUEST_METHOD'] = 'POST';
++$env['CONTENT_TYPE'] = "multipart/form-data; boundary=$boundary";
++$env['CONTENT_LENGTH'] = (string) strlen($body);
++$env['SCRIPT_FILENAME'] = $worker;
++$env['PATH_TRANSLATED'] = $worker;
++$env['QUERY_STRING'] = '';
++$env['TEST_SESSION_RECORD'] = $record;
++$env['TEST_SESSION_FILE'] = $file;
++
++$pipes = [];
++$proc = proc_open(
++    implode(' ', array_map('escapeshellarg', $cmd)),
++    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
++    $pipes,
++    $dir,
++    $env
++);
++fwrite($pipes[0], $body);
++fclose($pipes[0]);
++$out = stream_get_contents($pipes[1]);
++$err = stream_get_contents($pipes[2]);
++fclose($pipes[1]);
++fclose($pipes[2]);
++proc_close($proc);
++
++echo $out;
++if ($err !== '') {
++    echo "--- stderr:\n$err";
++}
++
++?>
++--CLEAN--
++<?php
++$dir = __DIR__ . '/rfc1867_no_user_code';
++@unlink("$dir/worker.php");
++foreach (glob("$dir/sess_*") as $f) {
++    unlink($f);
++}
++@rmdir($dir);
++?>
++--EXPECTF--
++X-Powered-By: PHP/%s
++Content-type: text/html; charset=UTF-8
++
++bool(false)
++bool(true)
++--- record after the update:
++bool(true)
++string(20) "upload_progress_key|"
++--- session_start():
++autoload(Missing)
++W::__wakeup
++U::__unserialize
++string(17) "rfc1867nousercode"
++int(1)
++int(2)
++string(7) "payload"
++object(__PHP_Incomplete_Class)#%d (2) {
++  ["__PHP_Incomplete_Class_Name"]=>
++  string(7) "Missing"
++  ["x"]=>
++  int(3)
++}
++bool(true)
+diff --git a/ext/session/tests/rfc1867_progress_reference_matrix.phpt b/ext/session/tests/rfc1867_progress_reference_matrix.phpt
+new file mode 100644
+--- /dev/null
++++ b/ext/session/tests/rfc1867_progress_reference_matrix.phpt
+@@ -0,0 +1,204 @@
++--TEST--
++session rfc1867: later references are renumbered, only unsafe ones keep the raw record
++--SKIPIF--
++<?php
++include('skipif.inc');
++if (!getenv('TEST_PHP_CGI_EXECUTABLE')) die('skip CGI not available');
++?>
++--FILE--
++<?php
++ob_start();
++class MatrixObject implements Serializable {
++    public $value = 'KEEP';
++    public function serialize() { return $this->value; }
++    public function unserialize($data) { $this->value = $data; }
++}
++$dir = __DIR__ . '/rfc1867_progress_reference_matrix';
++@mkdir($dir);
++$worker = "$dir/worker.php";
++file_put_contents($worker, '<?php echo "UPLOAD";');
++ini_set('session.save_path', $dir);
++ini_set('session.cache_limiter', '');
++ini_set('session.use_cookies', '0');
++ini_set('session.use_only_cookies', '0');
++ini_set('session.use_strict_mode', '0');
++
++$boundary = '----php73progressmatrix';
++$bodyTemplate = "--$boundary\r\nContent-Disposition: form-data; name=\"PHPSESSID\"\r\n\r\n%s\r\n"
++    . "--$boundary\r\nContent-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\r\n\r\nkey\r\n"
++    . "--$boundary\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"x.txt\"\r\n\r\nx\r\n"
++    . "--$boundary--\r\n";
++$failures = [];
++$count = 0;
++foreach (['php', 'php_binary', 'php_serialize'] as $handler) {
++    foreach ([0, 1] as $cleanup) {
++        foreach ([0, 1] as $lazy) {
++            foreach (['plain', 'text_r', 'text_C', 'text_tokens', 'key_text', 'ref_in_progress',
++                      'ref_before', 'text_plus_ref', 'r', 'R', 'inner', 'ref_into_progress', 'C'] as $kind) {
++                $count++;
++                $label = "$handler/$cleanup/$lazy/$kind";
++                $sid = 'matrix' . $count;
++                $file = "$dir/sess_$sid";
++                ini_set('session.serialize_handler', $handler);
++                session_id($sid);
++                if (!session_start()) { $failures[] = "$label seed-start"; continue; }
++                if ($kind === 'ref_before') {
++                    $object = (object)['value' => 'KEEP'];
++                    $_SESSION['a'] = $object;
++                    $_SESSION['b'] = $object;
++                }
++                $_SESSION['upload_progress_key'] = ['bytes_processed' => 0];
++                if ($kind === 'plain') {
++                    $_SESSION['extra'] = 'KEEP';
++                } elseif ($kind === 'text_r') {
++                    $_SESSION['extra'] = 'KEEP';
++                    $_SESSION['flash'] = 'Error: quota is low';
++                } elseif ($kind === 'text_C') {
++                    $_SESSION['extra'] = 'KEEP';
++                    $_SESSION['flash'] = 'C:\\Users\\kim\\report.docx';
++                } elseif ($kind === 'text_tokens') {
++                    $_SESSION['extra'] = 'KEEP';
++                    $_SESSION['flash'] = 'r:1;R:2;C:3:"X":0:{}';
++                } elseif ($kind === 'key_text') {
++                    $_SESSION['extra'] = 'KEEP';
++                    $_SESSION['Error:x'] = ['R:' => 'KEEP'];
++                } elseif ($kind === 'ref_in_progress') {
++                    $_SESSION['extra'] = 'KEEP';
++                    $object = (object)['value' => 'KEEP'];
++                    $_SESSION['upload_progress_key']['o'] = $object;
++                    $_SESSION['upload_progress_key']['p'] = $object;
++                } elseif ($kind === 'ref_before') {
++                    $_SESSION['extra'] = 'KEEP';
++                } elseif ($kind === 'r' || $kind === 'text_plus_ref') {
++                    if ($kind === 'text_plus_ref') {
++                        $_SESSION['flash'] = 'Error: quota is low';
++                    }
++                    $object = (object)['value' => 'KEEP'];
++                    $_SESSION['a'] = $object;
++                    $_SESSION['b'] = $object;
++                } elseif ($kind === 'R') {
++                    $_SESSION['a'] = 'KEEP';
++                    $_SESSION['b'] =& $_SESSION['a'];
++                } elseif ($kind === 'inner') {
++                    $object = (object)['value' => 'KEEP'];
++                    $object->self = $object;
++                    $_SESSION['a'] = $object;
++                    $_SESSION['b'] = ['KEEP'];
++                } elseif ($kind === 'ref_into_progress') {
++                    $_SESSION['upload_progress_key']['inner'] = 'KEEP';
++                    $_SESSION['b'] =& $_SESSION['upload_progress_key']['inner'];
++                } else {
++                    $_SESSION['a'] = new MatrixObject;
++                }
++                session_write_close();
++                $before = file_get_contents($file);
++
++                $body = sprintf($bodyTemplate, $sid);
++                $ini = [
++                    'session.save_path' => $dir,
++                    'session.save_handler' => 'files',
++                    'session.serialize_handler' => $handler,
++                    'session.use_cookies' => '0',
++                    'session.use_only_cookies' => '0',
++                    'session.cache_limiter' => '',
++                    'session.lazy_write' => (string)$lazy,
++                    'session.upload_progress.enabled' => '1',
++                    'session.upload_progress.cleanup' => (string)$cleanup,
++                    'session.upload_progress.freq' => '1%',
++                    'session.upload_progress.min_freq' => '0.0000000001',
++                ];
++                $cmd = [getenv('TEST_PHP_CGI_EXECUTABLE'), '-n', '-q'];
++                foreach ($ini as $key => $value) {
++                    $cmd[] = '-d';
++                    $cmd[] = "$key=$value";
++                }
++                $cmd[] = '-f';
++                $cmd[] = $worker;
++                $env = getenv();
++                $env['REDIRECT_STATUS'] = '1';
++                $env['REQUEST_METHOD'] = 'POST';
++                $env['CONTENT_TYPE'] = "multipart/form-data; boundary=$boundary";
++                $env['CONTENT_LENGTH'] = (string)strlen($body);
++                $env['SCRIPT_FILENAME'] = $worker;
++                $env['PATH_TRANSLATED'] = $worker;
++                $env['QUERY_STRING'] = '';
++                $pipes = [];
++                $proc = proc_open(implode(' ', array_map('escapeshellarg', $cmd)),
++                    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, $env);
++                fwrite($pipes[0], $body);
++                fclose($pipes[0]);
++                $response = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
++                fclose($pipes[1]);
++                fclose($pipes[2]);
++                proc_close($proc);
++                $after = file_get_contents($file);
++                session_id($sid);
++                $started = session_start();
++                if (in_array($kind, ['plain', 'text_r', 'text_C', 'text_tokens', 'key_text',
++                                      'ref_in_progress', 'ref_before', 'text_plus_ref', 'r', 'R', 'inner'], true)) {
++                    $progressOk = $cleanup
++                        ? !isset($_SESSION['upload_progress_key'])
++                        : isset($_SESSION['upload_progress_key']['bytes_processed'])
++                          && $_SESSION['upload_progress_key']['bytes_processed'] > 0;
++                    $ok = $before !== $after && $progressOk;
++                    if ($kind === 'text_plus_ref' || $kind === 'r') {
++                        /* The references after the progress entry were renumbered. */
++                        $ok = $ok && isset($_SESSION['a'], $_SESSION['b'])
++                            && $_SESSION['a'] === $_SESSION['b']
++                            && ($kind === 'r' || ($_SESSION['flash'] ?? null) === 'Error: quota is low');
++                    } elseif ($kind === 'R') {
++                        $_SESSION['a'] = 'CHANGED';
++                        $ok = $ok && isset($_SESSION['b']) && $_SESSION['b'] === 'CHANGED';
++                    } elseif ($kind === 'inner') {
++                        $ok = $ok && isset($_SESSION['a']->self)
++                            && $_SESSION['a']->self === $_SESSION['a']
++                            && ($_SESSION['b'][0] ?? null) === 'KEEP';
++                    } else {
++                        $ok = $ok && ($_SESSION['extra'] ?? null) === 'KEEP';
++                    }
++                    if ($kind === 'text_r' || $kind === 'text_C' || $kind === 'text_tokens') {
++                        $expectedFlash = $kind === 'text_r' ? 'Error: quota is low'
++                            : ($kind === 'text_C' ? 'C:\\Users\\kim\\report.docx' : 'r:1;R:2;C:3:"X":0:{}');
++                        $ok = $ok && ($_SESSION['flash'] ?? null) === $expectedFlash;
++                    } elseif ($kind === 'key_text') {
++                        $ok = $ok && ($_SESSION['Error:x']['R:'] ?? null) === 'KEEP';
++                    } elseif ($kind === 'ref_before') {
++                        $ok = $ok && isset($_SESSION['a'], $_SESSION['b'])
++                            && $_SESSION['a'] === $_SESSION['b'];
++                    }
++                } else {
++                    /* A reference into the removed progress value, or a C: payload
++                     * that cannot be renumbered, keeps the stored record as is. */
++                    $token = $kind === 'ref_into_progress' ? 'R:' : 'C:';
++                    if ($kind === 'ref_into_progress') {
++                        $_SESSION['upload_progress_key']['inner'] = 'CHANGED';
++                        $identityOk = isset($_SESSION['b']) && $_SESSION['b'] === 'CHANGED';
++                    } else {
++                        $identityOk = isset($_SESSION['a'])
++                            && $_SESSION['a'] instanceof MatrixObject
++                            && $_SESSION['a']->value === 'KEEP';
++                    }
++                    $ok = strpos($before, $token) !== false
++                        && $before === $after && $identityOk;
++                }
++                session_abort();
++                if (!$started || !$ok || strpos($response, 'UPLOAD') === false) {
++                    $failures[] = "$label raw=" . strlen($before) . '/' . strlen($after)
++                        . ' response=' . (strpos($response, 'UPLOAD') !== false ? 'yes' : 'no');
++                }
++            }
++        }
++    }
++}
++echo "cases=$count failures=" . count($failures) . "\n";
++foreach ($failures as $failure) echo "$failure\n";
++?>
++--CLEAN--
++<?php
++$dir = __DIR__ . '/rfc1867_progress_reference_matrix';
++@unlink("$dir/worker.php");
++foreach (glob("$dir/sess_*") as $file) unlink($file);
++@rmdir($dir);
++?>
++--EXPECT--
++cases=156 failures=0
+diff --git a/ext/session/tests/rfc1867_rejected_serialize_preserved.phpt b/ext/session/tests/rfc1867_rejected_serialize_preserved.phpt
+new file mode 100644
+--- /dev/null
++++ b/ext/session/tests/rfc1867_rejected_serialize_preserved.phpt
+@@ -0,0 +1,85 @@
++--TEST--
++session rfc1867: a php_serialize record rejected only by the upload decoder is preserved
++--SKIPIF--
++<?php
++include('skipif.inc');
++if (!getenv('TEST_PHP_CGI_EXECUTABLE')) die('skip CGI not available');
++?>
++--FILE--
++<?php
++ob_start();
++$dir = __DIR__ . '/rfc1867_rejected_serialize_preserved';
++@mkdir($dir);
++$sid = 'rfc1867trailingbytes';
++$file = "$dir/sess_$sid";
++$worker = "$dir/worker.php";
++file_put_contents($worker, '<?php echo "WORKER\n";');
++$record = 'a:1:{s:1:"x";i:7;}trailing';
++file_put_contents($file, $record);
++
++$boundary = '----php73rejectedserialize';
++$body = "--$boundary\r\nContent-Disposition: form-data; name=\"PHPSESSID\"\r\n\r\n$sid\r\n"
++      . "--$boundary\r\nContent-Disposition: form-data; name=\"PHP_SESSION_UPLOAD_PROGRESS\"\r\n\r\nkey\r\n"
++      . "--$boundary\r\nContent-Disposition: form-data; name=\"upload\"; filename=\"x.txt\"\r\n\r\nx\r\n"
++      . "--$boundary--\r\n";
++$ini = [
++    'session.save_path' => $dir,
++    'session.save_handler' => 'files',
++    'session.serialize_handler' => 'php_serialize',
++    'session.use_cookies' => '1',
++    'session.use_only_cookies' => '0',
++    'session.cache_limiter' => '',
++    'session.upload_progress.enabled' => '1',
++    'session.upload_progress.cleanup' => '0',
++    'session.upload_progress.freq' => '1%',
++    'session.upload_progress.min_freq' => '0.0000000001',
++];
++$cmd = [getenv('TEST_PHP_CGI_EXECUTABLE'), '-n', '-q'];
++foreach ($ini as $name => $value) {
++    $cmd[] = '-d';
++    $cmd[] = "$name=$value";
++}
++$cmd[] = '-f';
++$cmd[] = $worker;
++$env = getenv();
++$env['REDIRECT_STATUS'] = '1';
++$env['REQUEST_METHOD'] = 'POST';
++$env['CONTENT_TYPE'] = "multipart/form-data; boundary=$boundary";
++$env['CONTENT_LENGTH'] = (string) strlen($body);
++$env['SCRIPT_FILENAME'] = $worker;
++$env['PATH_TRANSLATED'] = $worker;
++$env['QUERY_STRING'] = '';
++$pipes = [];
++$proc = proc_open(implode(' ', array_map('escapeshellarg', $cmd)),
++    [0 => ['pipe', 'r'], 1 => ['pipe', 'w'], 2 => ['pipe', 'w']], $pipes, $dir, $env);
++fwrite($pipes[0], $body);
++fclose($pipes[0]);
++$response = stream_get_contents($pipes[1]) . stream_get_contents($pipes[2]);
++fclose($pipes[1]);
++fclose($pipes[2]);
++proc_close($proc);
++var_dump(file_get_contents($file) === $record);
++var_dump(count(glob("$dir/sess_*")) === 1);
++var_dump(stripos($response, 'Set-Cookie:') === false);
++
++ini_set('session.save_path', $dir);
++ini_set('session.serialize_handler', 'php_serialize');
++ini_set('session.cache_limiter', '');
++session_id($sid);
++var_dump(session_start());
++var_dump($_SESSION['x']);
++session_abort();
++?>
++--CLEAN--
++<?php
++$dir = __DIR__ . '/rfc1867_rejected_serialize_preserved';
++@unlink("$dir/worker.php");
++foreach (glob("$dir/sess_*") as $file) unlink($file);
++@rmdir($dir);
++?>
++--EXPECT--
++bool(true)
++bool(true)
++bool(true)
++bool(true)
++int(7)
+diff --git a/ext/session/tests/rfc1867_sid_invalid_cleanup.phpt b/ext/session/tests/rfc1867_sid_invalid_cleanup.phpt
+new file mode 100644
+--- /dev/null
++++ b/ext/session/tests/rfc1867_sid_invalid_cleanup.phpt
+@@ -0,0 +1,94 @@
++--TEST--
++session rfc1867 invalid sid cleanup
++--INI--
++file_uploads=1
++error_reporting=E_ALL&~E_NOTICE
++comment=debug builds show some additional E_NOTICE errors
++upload_max_filesize=1024
++session.save_path=
++session.name=PHPSESSID
++session.use_cookies=1
++session.use_only_cookies=0
++session.use_strict_mode=0
++session.auto_start=0
++session.upload_progress.enabled=1
++session.upload_progress.cleanup=1
++session.upload_progress.prefix=upload_progress_
++session.upload_progress.name=PHP_SESSION_UPLOAD_PROGRESS
++session.upload_progress.freq=0
++session.save_handler=files
++--SKIPIF--
++<?php include('skipif.inc'); ?>
++--COOKIE--
++PHPSESSID=_
++--POST_RAW--
++Content-Type: multipart/form-data; boundary=---------------------------20896060251896012921717172737
++-----------------------------20896060251896012921717172737
++Content-Disposition: form-data; name="PHP_SESSION_UPLOAD_PROGRESS"
++
++rfc1867_sid_invalid_cleanup.php
++-----------------------------20896060251896012921717172737
++Content-Disposition: form-data; name="file1"; filename="file1.txt"
++
++1
++-----------------------------20896060251896012921717172737
++Content-Disposition: form-data; name="file2"; filename="file2.txt"
++
++2
++-----------------------------20896060251896012921717172737--
++--FILE--
++<?php
++error_reporting(0);
++ob_start();
++session_start();
++var_dump(session_id());
++var_dump(basename(__FILE__) == $_POST[ini_get("session.upload_progress.name")]);
++var_dump($_FILES);
++var_dump($_SESSION["upload_progress_" . basename(__FILE__)]);
++var_dump(isset($_SESSION));
++session_destroy();
++?>
++--EXPECTF--
++Warning: Unknown: The session id is too long or contains illegal characters, valid characters are a-z, A-Z, 0-9 and '-,' in Unknown on line 0
++
++Warning: Unknown: Failed to read session data: files (path: ) in Unknown on line 0
++
++Warning: Unknown: Failed to write session data (files). Please verify that the current setting of session.save_path is correct () in Unknown on line 0
++
++Warning: Unknown: The session id is too long or contains illegal characters, valid characters are a-z, A-Z, 0-9 and '-,' in Unknown on line 0
++
++Warning: Unknown: Failed to read session data: files (path: ) in Unknown on line 0
++
++Warning: Unknown: Failed to write session data (files). Please verify that the current setting of session.save_path is correct () in Unknown on line 0
++string(%d) ""
++bool(true)
++array(2) {
++  ["file1"]=>
++  array(5) {
++    ["name"]=>
++    string(9) "file1.txt"
++    ["type"]=>
++    string(0) ""
++    ["tmp_name"]=>
++    string(%d) "%s"
++    ["error"]=>
++    int(0)
++    ["size"]=>
++    int(1)
++  }
++  ["file2"]=>
++  array(5) {
++    ["name"]=>
++    string(9) "file2.txt"
++    ["type"]=>
++    string(0) ""
++    ["tmp_name"]=>
++    string(%d) "%s"
++    ["error"]=>
++    int(0)
++    ["size"]=>
++    int(1)
++  }
++}
++NULL
++bool(false)
+diff --git a/ext/standard/basic_functions.c b/ext/standard/basic_functions.c
+--- a/ext/standard/basic_functions.c
++++ b/ext/standard/basic_functions.c
+@@ -3771,6 +3771,16 @@
+ }
+ /* }}} */
+ 
++/* Reset request-bound state that may be used while request data is parsed,
++ * before the regular module RINIT callbacks run. */
++PHPAPI void php_basic_early_rinit(void)
++{
++	BG(serialize_lock) = 0;
++	memset(&BG(serialize), 0, sizeof(BG(serialize)));
++	memset(&BG(unserialize), 0, sizeof(BG(unserialize)));
++	php_url_scanner_early_rinit();
++}
++
+ PHP_RINIT_FUNCTION(basic) /* {{{ */
+ {
+ 	memset(BG(strtok_table), 0, 256);
+diff --git a/ext/standard/basic_functions.h b/ext/standard/basic_functions.h
+--- a/ext/standard/basic_functions.h
++++ b/ext/standard/basic_functions.h
+@@ -44,6 +44,8 @@
+ PHP_RINIT_FUNCTION(basic);
+ PHP_RSHUTDOWN_FUNCTION(basic);
+ PHP_MINFO_FUNCTION(basic);
++
++PHPAPI void php_basic_early_rinit(void);
+ 
+ PHP_FUNCTION(constant);
+ PHP_FUNCTION(sleep);
+diff --git a/ext/standard/php_incomplete_class.h b/ext/standard/php_incomplete_class.h
+--- a/ext/standard/php_incomplete_class.h
++++ b/ext/standard/php_incomplete_class.h
+@@ -45,6 +45,7 @@
+ 
+ #define INCOMPLETE_CLASS "__PHP_Incomplete_Class"
+ #define MAGIC_MEMBER "__PHP_Incomplete_Class_Name"
++#define MAGIC_MEMBER_SERIALIZED "__PHP_Incomplete_Class_Serialized"
+ 
+ #ifdef __cplusplus
+ extern "C" {
+diff --git a/ext/standard/php_var.h b/ext/standard/php_var.h
+--- a/ext/standard/php_var.h
++++ b/ext/standard/php_var.h
+@@ -40,6 +40,13 @@
+ typedef struct php_serialize_data *php_serialize_data_t;
+ typedef struct php_unserialize_data *php_unserialize_data_t;
+ 
++/* An r:N; or R:N; token seen by a parser that does not resolve references. */
++typedef struct _php_var_reference_token {
++	const unsigned char *start; /* first byte of the token in the parsed buffer */
++	size_t length;              /* byte length of the whole token, including the final ';' */
++	size_t id;                  /* N, counted from 1 over all registered values */
++} php_var_reference_token;
++
+ PHPAPI void php_var_serialize(smart_str *buf, zval *struc, php_serialize_data_t *data);
+ PHPAPI int php_var_unserialize(zval *rval, const unsigned char **p, const unsigned char *max, php_unserialize_data_t *var_hash);
+ PHPAPI int php_var_unserialize_ref(zval *rval, const unsigned char **p, const unsigned char *max, php_unserialize_data_t *var_hash);
+@@ -51,6 +58,12 @@
+ PHPAPI void php_var_unserialize_destroy(php_unserialize_data_t d);
+ PHPAPI HashTable *php_var_unserialize_get_allowed_classes(php_unserialize_data_t d);
+ PHPAPI void php_var_unserialize_set_allowed_classes(php_unserialize_data_t d, HashTable *classes);
++PHPAPI void php_var_unserialize_set_incomplete_classes_only(php_unserialize_data_t d, zend_bool incomplete_classes_only);
++PHPAPI zend_bool php_var_unserialize_take_reference_token(php_unserialize_data_t d);
++PHPAPI zend_bool php_var_unserialize_take_custom_token(php_unserialize_data_t d);
++PHPAPI zend_ulong php_var_unserialize_slot_count(php_unserialize_data_t d);
++PHPAPI const php_var_reference_token *php_var_unserialize_reference_tokens(php_unserialize_data_t d, size_t *count);
++PHPAPI void php_var_unserialize_clear_reference_tokens(php_unserialize_data_t d);
+ PHPAPI void php_var_unserialize_set_max_depth(php_unserialize_data_t d, zend_long max_depth);
+ PHPAPI zend_long php_var_unserialize_get_max_depth(php_unserialize_data_t d);
+ PHPAPI void php_var_unserialize_set_cur_depth(php_unserialize_data_t d, zend_long cur_depth);
+diff --git a/ext/standard/url_scanner_ex.c b/ext/standard/url_scanner_ex.c
+--- a/ext/standard/url_scanner_ex.c
++++ b/ext/standard/url_scanner_ex.c
+@@ -1097,6 +1097,12 @@
+ 	return SUCCESS;
+ }
+ 
++void php_url_scanner_early_rinit(void)
++{
++	php_url_scanner_ex_activate(1);
++	php_url_scanner_ex_activate(0);
++}
++
+ static int php_url_scanner_ex_deactivate(int type)
+ {
+ 	url_adapt_state_ex_t *ctx;
+diff --git a/ext/standard/url_scanner_ex.h b/ext/standard/url_scanner_ex.h
+--- a/ext/standard/url_scanner_ex.h
++++ b/ext/standard/url_scanner_ex.h
+@@ -24,6 +24,7 @@
+ 
+ PHP_RINIT_FUNCTION(url_scanner_ex);
+ PHP_RSHUTDOWN_FUNCTION(url_scanner_ex);
++void php_url_scanner_early_rinit(void);
+ 
+ PHPAPI char *php_url_scanner_adapt_single_url(const char *url, size_t urllen, const char *name, const char *value, size_t *newlen, int encode);
+ PHPAPI int php_url_scanner_add_session_var(char *name, size_t name_len, char *value, size_t value_len, int encode);
+diff --git a/ext/standard/url_scanner_ex.re b/ext/standard/url_scanner_ex.re
+--- a/ext/standard/url_scanner_ex.re
++++ b/ext/standard/url_scanner_ex.re
+@@ -661,6 +661,12 @@
+ 	return SUCCESS;
+ }
+ 
++void php_url_scanner_early_rinit(void)
++{
++	php_url_scanner_ex_activate(1);
++	php_url_scanner_ex_activate(0);
++}
++
+ static int php_url_scanner_ex_deactivate(int type)
+ {
+ 	url_adapt_state_ex_t *ctx;
+diff --git a/ext/standard/var_unserializer.c b/ext/standard/var_unserializer.c
+--- a/ext/standard/var_unserializer.c
++++ b/ext/standard/var_unserializer.c
+@@ -52,6 +52,13 @@
+ 	HashTable        *ref_props;
+ 	zend_long         cur_depth;
+ 	zend_long         max_depth;
++	zend_bool         incomplete_classes_only;
++	zend_bool reference_token_seen;
++	zend_bool custom_token_seen;
++	zend_ulong slot_count;
++	php_var_reference_token *reference_tokens;
++	size_t reference_token_count;
++	size_t reference_token_capacity;
+ 	var_entries       entries;
+ };
+ 
+@@ -66,6 +73,13 @@
+ 		d->ref_props = NULL;
+ 		d->cur_depth = 0;
+ 		d->max_depth = BG(unserialize_max_depth);
++		d->incomplete_classes_only = 0;
++		d->reference_token_seen = 0;
++		d->custom_token_seen = 0;
++		d->slot_count = 0;
++		d->reference_tokens = NULL;
++		d->reference_token_count = 0;
++		d->reference_token_capacity = 0;
+ 		d->entries.used_slots = 0;
+ 		d->entries.next = NULL;
+ 		if (!BG(serialize_lock)) {
+@@ -83,6 +97,9 @@
+ 	/* fprintf(stderr, "UNSERIALIZE_DESTROY == lock: %u, level: %u\n", BG(serialize_lock), BG(unserialize).level); */
+ 	if (BG(serialize_lock) || BG(unserialize).level == 1) {
+ 		var_destroy(&d);
++		if (d->reference_tokens) {
++			efree(d->reference_tokens);
++		}
+ 		efree(d);
+ 	}
+ 	if (!BG(serialize_lock) && !--BG(unserialize).level) {
+@@ -95,6 +112,29 @@
+ }
+ PHPAPI void php_var_unserialize_set_allowed_classes(php_unserialize_data_t d, HashTable *classes) {
+ 	d->allowed_classes = classes;
++}
++PHPAPI void php_var_unserialize_set_incomplete_classes_only(php_unserialize_data_t d, zend_bool incomplete_classes_only) {
++	d->incomplete_classes_only = incomplete_classes_only;
++}
++PHPAPI zend_bool php_var_unserialize_take_reference_token(php_unserialize_data_t d) {
++	zend_bool seen = d->reference_token_seen;
++	d->reference_token_seen = 0;
++	return seen;
++}
++PHPAPI zend_bool php_var_unserialize_take_custom_token(php_unserialize_data_t d) {
++	zend_bool seen = d->custom_token_seen;
++	d->custom_token_seen = 0;
++	return seen;
++}
++PHPAPI zend_ulong php_var_unserialize_slot_count(php_unserialize_data_t d) {
++	return d->slot_count;
++}
++PHPAPI const php_var_reference_token *php_var_unserialize_reference_tokens(php_unserialize_data_t d, size_t *count) {
++	*count = d->reference_token_count;
++	return d->reference_tokens;
++}
++PHPAPI void php_var_unserialize_clear_reference_tokens(php_unserialize_data_t d) {
++	d->reference_token_count = 0;
+ }
+ 
+ PHPAPI void php_var_unserialize_set_max_depth(php_unserialize_data_t d, zend_long max_depth) {
+@@ -128,6 +168,23 @@
+ 	}
+ 
+ 	var_hash->data[var_hash->used_slots++] = rval;
++	(*var_hashx)->slot_count++;
++}
++
++static void var_record_reference_token(php_unserialize_data_t *var_hashx,
++		const unsigned char *start, const unsigned char *end, size_t id)
++{
++	php_unserialize_data_t d = *var_hashx;
++
++	if (d->reference_token_count == d->reference_token_capacity) {
++		d->reference_token_capacity = d->reference_token_capacity ? d->reference_token_capacity * 2 : 8;
++		d->reference_tokens = safe_erealloc(d->reference_tokens,
++			d->reference_token_capacity, sizeof(php_var_reference_token), 0);
++	}
++	d->reference_tokens[d->reference_token_count].start = start;
++	d->reference_tokens[d->reference_token_count].length = (size_t) (end - start);
++	d->reference_tokens[d->reference_token_count].id = id;
++	d->reference_token_count++;
+ }
+ 
+ PHPAPI void var_push_dtor(php_unserialize_data_t *var_hashx, zval *rval)
+@@ -447,6 +504,12 @@
+ #define UNSERIALIZE_PASSTHRU rval, p, max, var_hash
+ 
+ static int php_var_unserialize_internal(UNSERIALIZE_PARAMETER, int as_key);
++
++static zend_always_inline zend_bool is_incomplete_class_reserved_member(const zend_string *name)
++{
++	return zend_string_equals_literal(name, MAGIC_MEMBER)
++		|| zend_string_equals_literal(name, MAGIC_MEMBER_SERIALIZED);
++}
+ 
+ static zend_always_inline int process_nested_data(UNSERIALIZE_PARAMETER, HashTable *ht, zend_long elements, zend_object *obj)
+ {
+@@ -504,6 +567,22 @@
+ 				goto failure;
+ 			}
+ 		} else {
++			if (var_hash && (*var_hash)->incomplete_classes_only
++			 && Z_TYPE(key) == IS_STRING
++			 && is_incomplete_class_reserved_member(Z_STR(key))) {
++				/* Keep the incomplete-class bookkeeping intact. The session
++				 * writer retains the original serialized bytes for this entry. */
++				zval_ptr_dtor_str(&key);
++				data = var_tmp_var(var_hash);
++				if (!php_var_unserialize_internal(data, p, max, var_hash, 0)) {
++					goto failure;
++				}
++				if (elements && *(*p-1) != ';' && *(*p-1) != '}') {
++					(*p)--;
++					goto failure;
++				}
++				continue;
++			}
+ 			if (EXPECTED(Z_TYPE(key) == IS_STRING)) {
+ string_key:
+ 				if (obj && zend_hash_num_elements(&obj->ce->properties_info) > 0) {
+@@ -637,7 +716,7 @@
+ 	return 1;
+ }
+ 
+-static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
++static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce, zend_bool skip_handler)
+ {
+ 	zend_long datalen;
+ 
+@@ -657,7 +736,10 @@
+ 		return 0;
+ 	}
+ 
+-	if (ce->unserialize == NULL) {
++	if (skip_handler) {
++		ZEND_ASSERT(ce == PHP_IC_ENTRY);
++		object_init_ex(rval, ce);
++	} else if (ce->unserialize == NULL) {
+ 		zend_error(E_WARNING, "Class %s has no unserializer", ZSTR_VAL(ce->name));
+ 		object_init_ex(rval, ce);
+ 	} else if (ce->unserialize(rval, ce, (const unsigned char*)*p, datalen, (zend_unserialize_data *)var_hash) != SUCCESS) {
+@@ -947,6 +1029,10 @@
+     if (!var_hash) return 0;
+ 	if (*start == 'C') {
+ 		custom_object = 1;
++		if ((*var_hash)->incomplete_classes_only) {
++			(*var_hash)->reference_token_seen = 1;
++			(*var_hash)->custom_token_seen = 1;
++		}
+ 	}
+ 
+ 	len2 = len = parse_uiv(start + 2);
+@@ -979,6 +1065,11 @@
+ 	class_name = zend_string_init(str, len, 0);
+ 
+ 	do {
++		if ((*var_hash)->incomplete_classes_only) {
++			incomplete_class = 1;
++			ce = PHP_IC_ENTRY;
++			break;
++		}
+ 		if(!unserialize_allowed_class(class_name, var_hash)) {
+ 			incomplete_class = 1;
+ 			ce = PHP_IC_ENTRY;
+@@ -1058,7 +1149,7 @@
+ 	if (custom_object) {
+ 		int ret;
+ 
+-		ret = object_custom(UNSERIALIZE_PASSTHRU, ce);
++		ret = object_custom(UNSERIALIZE_PASSTHRU, ce, (*var_hash)->incomplete_classes_only);
+ 
+ 		if (ret && incomplete_class) {
+ 			php_store_class_name(rval, ZSTR_VAL(class_name), len2);
+@@ -1508,8 +1599,16 @@
+ 	{
+ 	zend_long id;
+ 
+- 	*p = YYCURSOR;
++	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
++	if ((*var_hash)->incomplete_classes_only) {
++		/* Resolve references only during the normal post-RINIT decode. */
++		if (parse_uiv(start + 2) == 0) return 0;
++		(*var_hash)->reference_token_seen = 1;
++		var_record_reference_token(var_hash, start, YYCURSOR, parse_uiv(start + 2));
++		ZVAL_NULL(rval);
++		return 1;
++	}
+ 
+ 	id = parse_uiv(start + 2) - 1;
+ 	if (id == -1 || (rval_ref = var_access(var_hash, id)) == NULL) {
+@@ -1544,8 +1643,16 @@
+ 	{
+ 	zend_long id;
+ 
+- 	*p = YYCURSOR;
++	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
++	if ((*var_hash)->incomplete_classes_only) {
++		/* A C: handler may own referenced values inside its opaque payload. */
++		if (parse_uiv(start + 2) == 0) return 0;
++		(*var_hash)->reference_token_seen = 1;
++		var_record_reference_token(var_hash, start, YYCURSOR, parse_uiv(start + 2));
++		ZVAL_NULL(rval);
++		return 1;
++	}
+ 
+ 	id = parse_uiv(start + 2) - 1;
+ 	if (id == -1 || (rval_ref = var_access(var_hash, id)) == NULL) {
+diff --git a/ext/standard/var_unserializer.re b/ext/standard/var_unserializer.re
+--- a/ext/standard/var_unserializer.re
++++ b/ext/standard/var_unserializer.re
+@@ -51,6 +51,13 @@
+ 	HashTable        *ref_props;
+ 	zend_long         cur_depth;
+ 	zend_long         max_depth;
++	zend_bool         incomplete_classes_only;
++	zend_bool reference_token_seen;
++	zend_bool custom_token_seen;
++	zend_ulong slot_count;
++	php_var_reference_token *reference_tokens;
++	size_t reference_token_count;
++	size_t reference_token_capacity;
+ 	var_entries       entries;
+ };
+ 
+@@ -65,6 +72,13 @@
+ 		d->ref_props = NULL;
+ 		d->cur_depth = 0;
+ 		d->max_depth = BG(unserialize_max_depth);
++		d->incomplete_classes_only = 0;
++		d->reference_token_seen = 0;
++		d->custom_token_seen = 0;
++		d->slot_count = 0;
++		d->reference_tokens = NULL;
++		d->reference_token_count = 0;
++		d->reference_token_capacity = 0;
+ 		d->entries.used_slots = 0;
+ 		d->entries.next = NULL;
+ 		if (!BG(serialize_lock)) {
+@@ -82,6 +96,9 @@
+ 	/* fprintf(stderr, "UNSERIALIZE_DESTROY == lock: %u, level: %u\n", BG(serialize_lock), BG(unserialize).level); */
+ 	if (BG(serialize_lock) || BG(unserialize).level == 1) {
+ 		var_destroy(&d);
++		if (d->reference_tokens) {
++			efree(d->reference_tokens);
++		}
+ 		efree(d);
+ 	}
+ 	if (!BG(serialize_lock) && !--BG(unserialize).level) {
+@@ -94,6 +111,29 @@
+ }
+ PHPAPI void php_var_unserialize_set_allowed_classes(php_unserialize_data_t d, HashTable *classes) {
+ 	d->allowed_classes = classes;
++}
++PHPAPI void php_var_unserialize_set_incomplete_classes_only(php_unserialize_data_t d, zend_bool incomplete_classes_only) {
++	d->incomplete_classes_only = incomplete_classes_only;
++}
++PHPAPI zend_bool php_var_unserialize_take_reference_token(php_unserialize_data_t d) {
++	zend_bool seen = d->reference_token_seen;
++	d->reference_token_seen = 0;
++	return seen;
++}
++PHPAPI zend_bool php_var_unserialize_take_custom_token(php_unserialize_data_t d) {
++	zend_bool seen = d->custom_token_seen;
++	d->custom_token_seen = 0;
++	return seen;
++}
++PHPAPI zend_ulong php_var_unserialize_slot_count(php_unserialize_data_t d) {
++	return d->slot_count;
++}
++PHPAPI const php_var_reference_token *php_var_unserialize_reference_tokens(php_unserialize_data_t d, size_t *count) {
++	*count = d->reference_token_count;
++	return d->reference_tokens;
++}
++PHPAPI void php_var_unserialize_clear_reference_tokens(php_unserialize_data_t d) {
++	d->reference_token_count = 0;
+ }
+ 
+ PHPAPI void php_var_unserialize_set_max_depth(php_unserialize_data_t d, zend_long max_depth) {
+@@ -127,6 +167,23 @@
+ 	}
+ 
+ 	var_hash->data[var_hash->used_slots++] = rval;
++	(*var_hashx)->slot_count++;
++}
++
++static void var_record_reference_token(php_unserialize_data_t *var_hashx,
++		const unsigned char *start, const unsigned char *end, size_t id)
++{
++	php_unserialize_data_t d = *var_hashx;
++
++	if (d->reference_token_count == d->reference_token_capacity) {
++		d->reference_token_capacity = d->reference_token_capacity ? d->reference_token_capacity * 2 : 8;
++		d->reference_tokens = safe_erealloc(d->reference_tokens,
++			d->reference_token_capacity, sizeof(php_var_reference_token), 0);
++	}
++	d->reference_tokens[d->reference_token_count].start = start;
++	d->reference_tokens[d->reference_token_count].length = (size_t) (end - start);
++	d->reference_tokens[d->reference_token_count].id = id;
++	d->reference_token_count++;
+ }
+ 
+ PHPAPI void var_push_dtor(php_unserialize_data_t *var_hashx, zval *rval)
+@@ -453,6 +510,12 @@
+ #define UNSERIALIZE_PASSTHRU rval, p, max, var_hash
+ 
+ static int php_var_unserialize_internal(UNSERIALIZE_PARAMETER, int as_key);
++
++static zend_always_inline zend_bool is_incomplete_class_reserved_member(const zend_string *name)
++{
++	return zend_string_equals_literal(name, MAGIC_MEMBER)
++		|| zend_string_equals_literal(name, MAGIC_MEMBER_SERIALIZED);
++}
+ 
+ static zend_always_inline int process_nested_data(UNSERIALIZE_PARAMETER, HashTable *ht, zend_long elements, zend_object *obj)
+ {
+@@ -510,6 +573,22 @@
+ 				goto failure;
+ 			}
+ 		} else {
++			if (var_hash && (*var_hash)->incomplete_classes_only
++			 && Z_TYPE(key) == IS_STRING
++			 && is_incomplete_class_reserved_member(Z_STR(key))) {
++				/* Keep the incomplete-class bookkeeping intact. The session
++				 * writer retains the original serialized bytes for this entry. */
++				zval_ptr_dtor_str(&key);
++				data = var_tmp_var(var_hash);
++				if (!php_var_unserialize_internal(data, p, max, var_hash, 0)) {
++					goto failure;
++				}
++				if (elements && *(*p-1) != ';' && *(*p-1) != '}') {
++					(*p)--;
++					goto failure;
++				}
++				continue;
++			}
+ 			if (EXPECTED(Z_TYPE(key) == IS_STRING)) {
+ string_key:
+ 				if (obj && zend_hash_num_elements(&obj->ce->properties_info) > 0) {
+@@ -643,7 +722,7 @@
+ 	return 1;
+ }
+ 
+-static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce)
++static inline int object_custom(UNSERIALIZE_PARAMETER, zend_class_entry *ce, zend_bool skip_handler)
+ {
+ 	zend_long datalen;
+ 
+@@ -663,7 +742,10 @@
+ 		return 0;
+ 	}
+ 
+-	if (ce->unserialize == NULL) {
++	if (skip_handler) {
++		ZEND_ASSERT(ce == PHP_IC_ENTRY);
++		object_init_ex(rval, ce);
++	} else if (ce->unserialize == NULL) {
+ 		zend_error(E_WARNING, "Class %s has no unserializer", ZSTR_VAL(ce->name));
+ 		object_init_ex(rval, ce);
+ 	} else if (ce->unserialize(rval, ce, (const unsigned char*)*p, datalen, (zend_unserialize_data *)var_hash) != SUCCESS) {
+@@ -794,6 +876,14 @@
+ 
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
++	if ((*var_hash)->incomplete_classes_only) {
++		/* A C: handler may own referenced values inside its opaque payload. */
++		if (parse_uiv(start + 2) == 0) return 0;
++		(*var_hash)->reference_token_seen = 1;
++		var_record_reference_token(var_hash, start, YYCURSOR, parse_uiv(start + 2));
++		ZVAL_NULL(rval);
++		return 1;
++	}
+ 
+ 	id = parse_uiv(start + 2) - 1;
+ 	if (id == -1 || (rval_ref = var_access(var_hash, id)) == NULL) {
+@@ -825,6 +915,14 @@
+ 
+  	*p = YYCURSOR;
+ 	if (!var_hash) return 0;
++	if ((*var_hash)->incomplete_classes_only) {
++		/* Resolve references only during the normal post-RINIT decode. */
++		if (parse_uiv(start + 2) == 0) return 0;
++		(*var_hash)->reference_token_seen = 1;
++		var_record_reference_token(var_hash, start, YYCURSOR, parse_uiv(start + 2));
++		ZVAL_NULL(rval);
++		return 1;
++	}
+ 
+ 	id = parse_uiv(start + 2) - 1;
+ 	if (id == -1 || (rval_ref = var_access(var_hash, id)) == NULL) {
+@@ -1038,6 +1136,10 @@
+     if (!var_hash) return 0;
+ 	if (*start == 'C') {
+ 		custom_object = 1;
++		if ((*var_hash)->incomplete_classes_only) {
++			(*var_hash)->reference_token_seen = 1;
++			(*var_hash)->custom_token_seen = 1;
++		}
+ 	}
+ 
+ 	len2 = len = parse_uiv(start + 2);
+@@ -1070,6 +1172,11 @@
+ 	class_name = zend_string_init(str, len, 0);
+ 
+ 	do {
++		if ((*var_hash)->incomplete_classes_only) {
++			incomplete_class = 1;
++			ce = PHP_IC_ENTRY;
++			break;
++		}
+ 		if(!unserialize_allowed_class(class_name, var_hash)) {
+ 			incomplete_class = 1;
+ 			ce = PHP_IC_ENTRY;
+@@ -1149,7 +1256,7 @@
+ 	if (custom_object) {
+ 		int ret;
+ 
+-		ret = object_custom(UNSERIALIZE_PASSTHRU, ce);
++		ret = object_custom(UNSERIALIZE_PASSTHRU, ce, (*var_hash)->incomplete_classes_only);
+ 
+ 		if (ret && incomplete_class) {
+ 			php_store_class_name(rval, ZSTR_VAL(class_name), len2);
+diff --git a/main/main.c b/main/main.c
+--- a/main/main.c
++++ b/main/main.c
+@@ -1841,6 +1841,8 @@
+ 		PG(in_user_include) = 0;
+ 
+ 		zend_activate();
++		php_basic_early_rinit();
++		php_date_early_rinit();
+ 		sapi_activate();
+ 
+ #ifdef ZEND_SIGNALS

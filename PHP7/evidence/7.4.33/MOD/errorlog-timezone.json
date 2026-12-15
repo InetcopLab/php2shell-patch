@@ -1,0 +1,8 @@
+{
+  "version": "7.4.33",
+  "group": "errorlog-timezone",
+  "sapi": "mod",
+  "scenarios": 8,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

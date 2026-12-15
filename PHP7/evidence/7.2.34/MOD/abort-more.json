@@ -1,0 +1,8 @@
+{
+  "version": "7.2.34",
+  "group": "abort-more",
+  "sapi": "mod",
+  "scenarios": 5,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

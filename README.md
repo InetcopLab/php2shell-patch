@@ -4,8 +4,7 @@
 
 This repository contains patch and validation records from the PHP2Shell backport effort.\
 AI-assisted patch generation used recent PHP fixes and external backports as references.\
-See the [PHP 5 documentation](PHP5/README.md) for patch file application instructions and test results.\
-Application instructions and test results for PHP 7 patch will be added later.
+See the [PHP 5 documentation](PHP5/README.md) and [PHP 7 documentation](PHP7/README.md) for patch application instructions and validation scope.
 
 ---
 
@@ -46,11 +45,11 @@ The related security advisories are [CVE-2026-109618](https://github.com/php/php
 | 5.4.45 | Available | 2026-12-03 | [Patch file](PHP5/patches/php-5.4.45-php2shell.patch) · [Validation logs](PHP5/evidence/5.4.45/) |
 | 5.5.38 | Available | 2026-12-03 | [Patch file](PHP5/patches/php-5.5.38-php2shell.patch) · [Validation logs](PHP5/evidence/5.5.38/) |
 | 5.6.40 | Available | 2026-12-03 | [Patch file](PHP5/patches/php-5.6.40-php2shell.patch) · [Validation logs](PHP5/evidence/5.6.40/) |
-| 7.0.33 | Planned | - | - |
-| 7.1.33 | Planned | - | - |
-| 7.2.34 | Planned | - | - |
-| 7.3.33 | Planned | - | - |
-| 7.4.33 | Planned | - | - |
+| 7.0.33 | Available | 2026-12-14 | [Patch file](PHP7/patches/php-7.0.33-php2shell.patch) · [Validation records](PHP7/evidence/) |
+| 7.1.33 | Available | 2026-12-14 | [Patch file](PHP7/patches/php-7.1.33-php2shell.patch) · [Validation records](PHP7/evidence/) |
+| 7.2.34 | Available | 2026-12-14 | [Patch file](PHP7/patches/php-7.2.34-php2shell.patch) · [Validation records](PHP7/evidence/) |
+| 7.3.33 | Available | 2026-12-14 | [Patch file](PHP7/patches/php-7.3.33-php2shell.patch) · [Validation records](PHP7/evidence/) |
+| 7.4.33 | Available | 2026-12-14 | [Patch file](PHP7/patches/php-7.4.33-php2shell.patch) · [Validation records](PHP7/evidence/) |
 
 ### Patch feedback
 

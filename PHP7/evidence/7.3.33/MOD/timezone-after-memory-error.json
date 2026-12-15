@@ -1,0 +1,8 @@
+{
+  "version": "7.3.33",
+  "group": "timezone-after-memory-error",
+  "sapi": "mod",
+  "scenarios": 2,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

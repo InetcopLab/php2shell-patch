@@ -1,0 +1,8 @@
+{
+  "version": "7.1.33",
+  "group": "progress-ref-php-binary",
+  "sapi": "mod",
+  "scenarios": 12,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

@@ -1,0 +1,13 @@
+{
+  "version": "7.2.34",
+  "patch_sha256": "3e18b72597ddc89a9900b121be4c00e5d15bac228c705485a44216903f21bf15",
+  "groups_pass": 19,
+  "scenarios_pass": 441,
+  "asan_reports": 0,
+  "official_phpt": {
+    "pass": 448,
+    "skip": 8,
+    "xfail": 3,
+    "fail": 0
+  }
+}

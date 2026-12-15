@@ -1,0 +1,8 @@
+{
+  "version": "7.2.34",
+  "group": "autostart-abort",
+  "sapi": "mod",
+  "scenarios": 19,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

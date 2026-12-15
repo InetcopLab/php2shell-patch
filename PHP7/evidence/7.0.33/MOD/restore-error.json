@@ -1,0 +1,8 @@
+{
+  "version": "7.0.33",
+  "group": "restore-error",
+  "sapi": "mod",
+  "scenarios": 3,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}

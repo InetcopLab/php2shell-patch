@@ -1,0 +1,8 @@
+{
+  "version": "7.2.34",
+  "group": "nested-data",
+  "sapi": "mod",
+  "scenarios": 3,
+  "asan_scenarios": 0,
+  "status": "PASS"
+}
