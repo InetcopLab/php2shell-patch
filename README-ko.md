@@ -2,9 +2,9 @@
 
 한국어 | [English](README.md)
 
-이 저장소에는 PHP2Shell 백포트 작업의 패치 검증 기록이 있습니다.\
-AI는 최신 PHP 수정과 외부 백포트 자료를 참고해 패치 생성했습니다.\
-PHP 5와 PHP 7 패치의 적용 방법과 시험 범위는 [PHP 5 문서](PHP5/README-ko.md)와 [PHP 7 문서](PHP7/README-ko.md)에서 확인할 수 있습니다.
+이 저장소는 PHP 5와 PHP 7용 PHP2Shell 백포트 패치와 그 검증 기록을 제공합니다.\
+패치는 AI가 PHP 프로젝트의 최신 수정 사항과 외부 백포트 자료를 참고해 생성했습니다.\
+버전별 적용 방법과 검증 범위는 [PHP 5 문서](PHP5/README-ko.md)와 [PHP 7 문서](PHP7/README-ko.md)에서 확인할 수 있습니다.
 
 ---
 
@@ -53,4 +53,5 @@ multipart 본문을 파싱하던 중 메모리 부족으로 요청 초기화가 
 | 7.4.33 | 제공 중 | 2026-12-14 | [패치 파일](PHP7/patches/php-7.4.33-php2shell.patch) · [검증 자료](PHP7/evidence/) |
 
 ### 패치 피드백
-패치에 대한 의견은 GitHub Issues에 남겨 주세요.
+
+패치에 대한 의견은 [GitHub Issues](https://github.com/InetcopLab/php2shell-patch/issues)에 남겨 주세요.
